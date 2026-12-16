@@ -12,6 +12,7 @@ import time
 
 POLL_S = 1.0
 IDLE_STOP_S = 30.0
+COVER_RETRY_S = 2.0  # midia sem capa: busca de novo (a miniatura do navegador chega depois do titulo)
 
 _APP_NAMES = (("vivaldi", "Vivaldi"), ("spotify", "Spotify"), ("msedge", "Edge"), ("chrome", "Chrome"), ("firefox", "Firefox"),
               ("opera", "Opera"), ("brave", "Brave"), ("vlc", "VLC"), ("zunemusic", "Media Player"),
@@ -71,6 +72,7 @@ class Media:
         self._last_req = 0.0
         self._cover_key = None
         self._cover = None
+        self._cover_t = 0.0  # hora da ultima busca de capa
         self._site = {}  # (app, titulo) -> site achado (a aba pode sair de foco depois)
         self.error = ""
 
@@ -139,8 +141,10 @@ class Media:
             except Exception:
                 pos = dur = None
         key = (s.source_app_user_model_id, p.title, p.artist, p.album_title)
-        if key != self._cover_key:
-            self._cover_key, self._cover = key, await self._thumb(p)
+        # o navegador publica o titulo antes da miniatura: sem capa, tenta de novo a cada COVER_RETRY_S
+        now = time.time()
+        if key != self._cover_key or (self._cover is None and now - self._cover_t >= COVER_RETRY_S):
+            self._cover_key, self._cover, self._cover_t = key, await self._thumb(p), now
         app = app_name(s.source_app_user_model_id)
         skey = (app, p.title)
         if skey not in self._site or self._site[skey] is None:

@@ -43,6 +43,36 @@ def screen_txt(key: str) -> str:
     return SCREEN_TXT[key].get(L.language(), SCREEN_TXT[key]["pt"])
 
 
+_h12_cache = {"t": 0.0, "v": False}
+
+
+def windows_12h() -> bool:
+    """O Windows da pessoa mostra a hora em 12 h? (Painel de Controle > Regiao; relido a cada 60 s)."""
+    if time.time() - _h12_cache["t"] > 60:
+        v = False
+        try:
+            import winreg
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Control Panel\International") as k:
+                v = str(winreg.QueryValueEx(k, "iTime")[0]).strip() == "0"  # 0 = 12 h, 1 = 24 h
+        except OSError:
+            pass
+        _h12_cache.update(t=time.time(), v=v)
+    return _h12_cache["v"]
+
+
+def uses_12h(hour: str) -> bool:
+    return hour == "12" or (hour not in ("24", "12") and windows_12h())
+
+
+def to_12h(fmt: str, dt) -> str:
+    """Formato de relogio em 24 h -> 12 h: %H vira a hora sem zero (1-12) e entra AM/PM (no lugar do %p, ou no fim)."""
+    if "%H" not in fmt:
+        return fmt
+    ampm = "AM" if dt.hour < 12 else "PM"
+    fmt = fmt.replace("%H", str(dt.hour % 12 or 12))
+    return fmt.replace("%p", ampm) if "%p" in fmt else fmt + " " + ampm
+
+
 def fmt_date(dt, fmt: str, lang: str = None) -> str:
     """strftime com %A %a %B %b em portugues, independente do idioma do Windows."""
     dias, dias_c, meses, meses_c = NAMES.get(lang or L.language(), NAMES["pt"])
@@ -1164,8 +1194,14 @@ class Renderer:
         return True
 
     def _w_clock(self, img, dr, wd, data, dt, now):
-        dr.text((_ax(wd, wd["align"]), wd["y"] + wd["h"] / 2), fmt_date(dt, wd["format"]),
-                font=font(wd["font"], wd["bold"]), fill=hexcolor(wd["color"]), anchor=_anchor(wd["align"]))
+        fmt = wd["format"]
+        if wd["type"] == "clock" and uses_12h(wd.get("hour", "system")):
+            fmt = to_12h(fmt, dt)
+        txt, size = fmt_date(dt, fmt), wd["font"]
+        while size > 8 and dr.textlength(txt, font=font(size, wd["bold"])) > wd["w"]:
+            size -= 1  # "3:45 PM" e mais largo que "15:45": encolhe pra caber na caixa
+        dr.text((_ax(wd, wd["align"]), wd["y"] + wd["h"] / 2), txt,
+                font=font(size, wd["bold"]), fill=hexcolor(wd["color"]), anchor=_anchor(wd["align"]))
 
     _w_date = _w_clock
 

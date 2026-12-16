@@ -47,7 +47,8 @@ GIF_MAX_FPS = 10
 BYTES_PER_SEC = 250_000
 
 WIDGET_TYPES = {
-    "clock":  {"w": 320, "h": 50, "format": "%H:%M:%S", "font": 44, "bold": True, "color": "#ebebeb", "align": "center"},
+    # hour: "system" = 12 ou 24 h conforme o Windows da pessoa; "24"; "12" (troca o %H do formato e poe AM/PM)
+    "clock":  {"w": 320, "h": 50, "format": "%H:%M:%S", "hour": "system", "font": 44, "bold": True, "color": "#ebebeb", "align": "center"},
     "date":   {"w": 320, "h": 20, "format": "%a %d/%m/%Y", "font": 14, "bold": False, "color": "#8c8c96", "align": "center"},
     "text":   {"w": 150, "h": 24, "source": "cpu.pct", "label": "", "format": "", "font": 17, "bold": False, "color": "#ebebeb", "align": "left", "hide_empty": False, "alert_colors": True, "scroll": False},
     "bar":   {"w": 296, "h": 40, "source": "cpu.pct", "label": "CPU", "color": "#ff7828", "font": 20, "show_value": True, "sub": "", "hide_empty": False, "alert_colors": True, "text_color": "#ebebeb", "track": "#282832"},

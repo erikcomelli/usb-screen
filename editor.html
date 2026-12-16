@@ -237,9 +237,9 @@ function typeName(wd) {  // nome do widget na lista/etiquetas (o "dado de clima"
   return TYPE_NAMES[wd.type];
 }
 const SCHEMA = {
-  clock: [["format","text","Formato (strftime)"],["font","number","Fonte px"],["bold","bool","Negrito"],["color","color","Cor"],["align","align","Alinhar"]],
+  clock: [["hour","hourfmt","Formato da hora"],["format","text","Formato (strftime)"],["font","number","Fonte px"],["bold","bool","Negrito"],["color","color","Cor"],["align","align","Alinhar"]],
   date:  [["format","text","Formato (strftime)"],["font","number","Fonte px"],["bold","bool","Negrito"],["color","color","Cor"],["align","align","Alinhar"]],
-  text:  [["label","text","Prefixo"],["source","source","Fonte de dado"],["hide_empty","bool","Ocultar sem valor"],["alert_colors","bool","Cores de alerta"],["format","text","Formato ex. {v:.0f}%"],["font","number","Fonte px"],["bold","bool","Negrito"],["color","color","Cor"],["align","align","Alinhar"],["scroll","bool","Rolar texto comprido"]],
+  text:  [["label","text","Texto (antes do valor)"],["source","source","Fonte de dado"],["hide_empty","bool","Ocultar sem valor"],["alert_colors","bool","Cores de alerta"],["format","text","Formato ex. {v:.0f}%"],["font","number","Fonte px"],["bold","bool","Negrito"],["color","color","Cor"],["align","align","Alinhar"],["scroll","bool","Rolar texto comprido"]],
   bar:  [["label","text","Rótulo"],["source","source","Fonte de dado"],["hide_empty","bool","Ocultar sem valor"],["alert_colors","bool","Cores de alerta"],["sub","source","Subtexto (fonte)"],["color","color","Cor"],["text_color","color","Cor do número"],["track","color","Cor do trilho"],["font","number","Fonte px"],["show_value","bool","Mostrar valor"]],
   arc:   [["label","text","Rótulo"],["source","source","Fonte de dado"],["hide_empty","bool","Ocultar sem valor"],["alert_colors","bool","Cores de alerta"],["color","color","Cor"],["text_color","color","Cor do número"],["track","color","Cor do trilho"],["font","number","Fonte px"],["thickness","number","Espessura"]],
   ring:  [["label","text","Rótulo"],["source","source","Fonte de dado"],["hide_empty","bool","Ocultar sem valor"],["alert_colors","bool","Cores de alerta"],["color","color","Cor"],["text_color","color","Cor do número"],["track","color","Cor do trilho"],["font","number","Fonte px"],["thickness","number","Espessura"]],
@@ -517,15 +517,20 @@ function parentIndex(i) {
 }
 let lastRowClick = {i: -1, t: 0};
 function startRename(i) {
-  // renomear direto na lista (Enter salva, Esc cancela, vazio volta pro nome do tipo)
+  // direto na lista (Enter salva, Esc cancela). Texto/valor: edita o TEXTO que aparece na tela (o nome fica no
+  // campo "Nome" das propriedades); os outros: renomeia (vazio volta pro nome do tipo)
   const wd = lay.widgets[i], d = $("wlist").querySelector(`[data-i="${i}"]`); if (!d) return;
+  const isText = wd.type === "text";
   const nm = d.querySelector(".nm"), inp = document.createElement("input");
-  inp.type = "text"; inp.value = wd.name || ""; inp.placeholder = typeName(wd).replace(/<[^>]*>/g, ""); inp.className = "rename"; inp.maxLength = 40;
+  inp.type = "text"; inp.className = "rename";
+  if (isText) { inp.value = wd.label || ""; inp.placeholder = "texto na tela"; inp.maxLength = 200; }
+  else { inp.value = wd.name || ""; inp.placeholder = typeName(wd).replace(/<[^>]*>/g, ""); inp.maxLength = 40; }
   nm.replaceWith(inp); inp.focus(); inp.select();
   let done = false;
   const finish = ok => {
     if (done) return; done = true;
-    if (ok) { const v = inp.value.trim(); if (v) wd.name = v; else delete wd.name; schedulePreview(); }
+    if (ok && isText) { wd.label = inp.value; schedulePreview(); }  // sem trim: o espaco antes do valor faz parte
+    else if (ok) { const v = inp.value.trim(); if (v) wd.name = v; else delete wd.name; schedulePreview(); }
     drawList(); drawStage(); if (sel === i) fillProps();
   };
   inp.onkeydown = e => { e.stopPropagation(); if (e.key === "Enter") finish(true); else if (e.key === "Escape") finish(false); };
@@ -542,9 +547,9 @@ function drawList() {
     d.style.paddingLeft = (8 + depth * 16) + "px";
     const cond = wd.when_source ? `<span class="cond" title="Mostrar quando: ${wd.when_source}">◐</span>` : "";
     d.innerHTML = `<span class="nm">${depth ? '<span class="br">└</span>' : ""}${displayName(wd)}${cond}</span><span class="t">${wd.name ? typeName(wd) : esc(wd.source || wd.label || "")}</span>`
-      + `<button class="ren" title="Renomear">✎</button><button class="eye" title="${off ? "Mostrar" : "Ocultar"}">${off ? "◌" : "👁"}</button>`;
+      + `<button class="ren" title="${wd.type === "text" ? "Editar o texto" : "Renomear"}">✎</button><button class="eye" title="${off ? "Mostrar" : "Ocultar"}">${off ? "◌" : "👁"}</button>`;
     d.dataset.i = i;
-    d.title = "Duplo clique (ou ✎) pra renomear";
+    d.title = wd.type === "text" ? "Duplo clique (ou ✎) pra editar o texto" : "Duplo clique (ou ✎) pra renomear";
     d.onclick = ev => {
       // duplo clique "manual": o 1o clique seleciona e redesenha a lista, entao o dblclick do navegador nunca dispara
       const now = Date.now(), dbl = lastRowClick.i === i && now - lastRowClick.t < 450 && !ev.ctrlKey && !ev.shiftKey;
@@ -597,6 +602,7 @@ function fillProps() {
     else if (t === "whensrc") inp = `<select data-k="${k}" data-refill="1"><option value="">(sempre)</option>${SOURCES.map(s => `<option value="${s.key}" ${s.key === v ? "selected" : ""}>${s.label}</option>`).join("")}</select>`;
     else if (t === "whenop") inp = `<select data-k="${k}" data-refill="1">${WHEN_OPS.map(([o, lbl]) => `<option value="${o}" ${o === (v || "has") ? "selected" : ""}>${lbl}</option>`).join("")}</select>`;
     else if (t === "mfield") inp = `<select data-k="${k}">${MFIELDS.map(([o, lbl]) => `<option value="${o}" ${o === v ? "selected" : ""}>${lbl}</option>`).join("")}</select>`;
+    else if (t === "hourfmt") inp = `<select data-k="${k}">${[["system","seguir o Windows"],["24","24 horas (15:45)"],["12","12 horas (3:45 PM)"]].map(([o, lbl]) => `<option value="${o}" ${o === (v || "system") ? "selected" : ""}>${lbl}</option>`).join("")}</select>`;
     else if (t === "specstyle") inp = `<select data-k="${k}">${[["bars","barras"],["mirror","espelhado (do meio)"]].map(([o, lbl]) => `<option value="${o}" ${o === v ? "selected" : ""}>${lbl}</option>`).join("")}</select>`;
     else if (t === "coverfit") inp = `<select data-k="${k}">${[["smart","automático (vídeo inteiro com fundo desfocado)"],["fill","preencher (corta as bordas)"],["contain","inteira (sem cortar)"],["blur","inteira com fundo desfocado"]].map(([o, lbl]) => `<option value="${o}" ${o === v ? "selected" : ""}>${lbl}</option>`).join("")}</select>`;
     else if (t === "wfield") inp = `<select data-k="${k}">${WFIELDS.map(([o, lbl]) => `<option value="${o}" ${o === v ? "selected" : ""}>${lbl}</option>`).join("")}</select>`;
@@ -1241,6 +1247,14 @@ function afterThemeChange() { fillProps(); renderPalette(); refreshPreview(); }
 
 // ---------- abas: Layouts ("Layout de cada tela" + editor) e Tema ----------
 let view = "home";
+// chamado pelo i18n.js antes de recarregar a pagina pra trocar o idioma
+const RESTORE_KEY = "usbmon_restore";
+window.usbmonBeforeReload = () => {
+  try {
+    const cur = JSON.stringify(lay);
+    sessionStorage.setItem(RESTORE_KEY, JSON.stringify({view, name, homeMode, sel, lay: cur !== savedJSON ? cur : null}));
+  } catch (e) {}
+};
 function setView(v) {
   view = v;
   document.body.classList.remove("v-home", "v-theme");
@@ -1670,8 +1684,17 @@ window.addEventListener("pagehide", () => { try { navigator.sendBeacon("/api/bye
   $("addBtns").querySelectorAll("button[data-t]").forEach(b => b.onclick = () => addWidget(b.dataset.t, b.dataset.f ? {field: b.dataset.f} : null));
   try { PAL = await api("palettes"); } catch (e) {}
   try { THEMES = await api("themes"); } catch (e) {}
-  const n = await loadList(); await loadLayout(n); renderPalette(); status("");  // ao abrir nao precisa avisar que carregou
-  setView({"#theme": "theme", "#edit": "edit"}[location.hash] || "home");  // #theme / #edit abrem direto na aba
+  // trocar o idioma recarrega a pagina: volta pro mesmo lugar (aba, layout, widget e alteracoes nao salvas)
+  let rs = null;
+  try { rs = JSON.parse(sessionStorage.getItem(RESTORE_KEY) || "null"); sessionStorage.removeItem(RESTORE_KEY); } catch (e) {}
+  let n = await loadList(rs && rs.name || undefined);
+  if (rs && ![...$("layoutSel").options].some(o => o.value === n)) { n = await loadList(); rs = null; }  // layout sumiu: abre o em uso
+  await loadLayout(n);
+  if (rs && rs.lay && rs.name === n) { const b = $("draftBar"); if (b) b.remove(); restore(rs.lay); commit(true); }
+  if (rs && typeof rs.homeMode === "string") homeMode = rs.homeMode;
+  renderPalette(); status("");  // ao abrir nao precisa avisar que carregou
+  setView(rs && rs.view ? rs.view : ({"#theme": "theme", "#edit": "edit"}[location.hash] || "home"));  // #theme / #edit abrem direto na aba
+  if (rs && rs.view === "edit" && rs.sel >= 0 && rs.sel < lay.widgets.length) select(rs.sel);
 })();
 </script>
 </body>

@@ -214,6 +214,14 @@
     "Cor do trilho": ["Track color", "Color de la pista", "轨道颜色"],
     "Alinhar": ["Align", "Alinear", "对齐"],
     "Prefixo": ["Prefix", "Prefijo", "前缀"],
+    "Texto (antes do valor)": ["Text (before the value)", "Texto (antes del valor)", "文字（显示在数值前）"],
+    "Formato da hora": ["Time format", "Formato de hora", "时间格式"],
+    "seguir o Windows": ["follow Windows", "seguir Windows", "跟随 Windows"],
+    "24 horas (15:45)": ["24-hour (15:45)", "24 horas (15:45)", "24 小时制 (15:45)"],
+    "12 horas (3:45 PM)": ["12-hour (3:45 PM)", "12 horas (3:45 PM)", "12 小时制 (3:45 PM)"],
+    "Editar o texto": ["Edit the text", "Editar el texto", "编辑文字"],
+    "Duplo clique (ou ✎) pra editar o texto": ["Double-click (or ✎) to edit the text", "Doble clic (o ✎) para editar el texto", "双击（或 ✎）编辑文字"],
+    "texto na tela": ["text on screen", "texto en pantalla", "屏幕上的文字"],
     "Fonte de dado": ["Data source", "Fuente de datos", "数据源"],
     "Ocultar sem valor": ["Hide when empty", "Ocultar sin valor", "无数据时隐藏"],
     "Cores de alerta": ["Alert colors", "Colores de alerta", "警报颜色"],
@@ -618,6 +626,7 @@
         const g = e.target.value;
         try { localStorage.setItem("usbscreen_lang", g); } catch (x) {}
         try { await fetch("/api/language", {method: "POST", body: JSON.stringify({language: g})}); } catch (x) {}  // datas e avisos na USB Screen
+        if (window.usbmonBeforeReload) window.usbmonBeforeReload();  // o editor volta pra mesma aba/layout
         location.reload();
       };
     }
@@ -625,6 +634,7 @@
     fetch("/api/language").then(r => r.json()).then(j => {
       if (j && j.language && j.language !== LANG) {
         try { localStorage.setItem("usbscreen_lang", j.language); } catch (x) {}
+        if (window.usbmonBeforeReload) window.usbmonBeforeReload();
         location.reload();
       }
     }).catch(() => {});
