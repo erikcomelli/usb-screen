@@ -1,0 +1,1678 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<link rel="icon" type="image/x-icon" href="/favicon.ico">
+<link rel="icon" type="image/png" sizes="256x256" href="/icon-256.png">
+<title>USB Screen</title>
+<script src="/i18n.js"></script>
+<style>
+  :root { --bg:#15151c; --panel:#1e1e28; --line:#2e2e3a; --txt:#e8e8ee; --dim:#9a9aa6; --acc:#4f8cff; --warn:#ffb347; --selc:#ff8c1a; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--txt); font:14px/1.4 "Segoe UI", sans-serif; height:100vh; display:flex; flex-direction:column; }
+  header { display:flex; gap:8px; align-items:center; padding:8px 12px; background:var(--panel); border-bottom:1px solid var(--line); flex-wrap:wrap; }
+  header label { color:var(--dim); font-size:12px; display:flex; gap:4px; align-items:center; }
+  main { flex:1; display:grid; grid-template-columns: 180px 1fr 230px 320px; min-height:0; }
+  aside { background:var(--panel); padding:10px; overflow:auto; border-right:1px solid var(--line); }
+  aside.right { border-right:0; border-left:1px solid var(--line); }
+  #stageWrap { display:flex; align-items:center; justify-content:center; overflow:auto; padding:16px; }
+  #stage { position:relative; background:#000; box-shadow:0 0 0 1px #444, 0 10px 40px #000; overflow:hidden; }
+  #preview { position:absolute; inset:0; width:100%; height:100%; image-rendering: pixelated; pointer-events:none; }
+  #grid { position:absolute; inset:0; pointer-events:none; display:none; }
+  .gifov { position:absolute; pointer-events:none; }
+  .guide { position:absolute; background:#c678ff; pointer-events:none; display:none; z-index:5; }
+  #measure { position:absolute; inset:0; pointer-events:none; z-index:6; }
+  .mline { position:absolute; background:#ff5fa2; }
+  .mtag { position:absolute; transform:translate(-50%,-50%); background:#ff5fa2; color:#fff; font:600 10px/1 Consolas,monospace; padding:2px 4px; border-radius:3px; white-space:nowrap; }
+  #guideV { top:0; bottom:0; width:1px; } #guideH { left:0; right:0; height:1px; }
+  .wbox { position:absolute; border:1px solid transparent; cursor:move; }  /* invisivel ate passar o mouse ou selecionar */
+  .wbox:hover { border:1px dashed rgba(160,200,255,.95); background:rgba(79,140,255,.12); }
+  .wbox.mark { border:1px dashed rgba(120,180,255,.6); }  /* opcao "Mostrar contornos" */
+  .wbox.sel { border:2px solid var(--selc); background:rgba(255,140,26,.14); box-shadow:0 0 0 1px #000, 0 0 10px rgba(255,140,26,.55); z-index:2; }
+  .wbox .tag { position:absolute; left:0; top:0; font-size:10px; background:rgba(79,140,255,.85); color:#fff; padding:0 4px; border-radius:0 0 3px 0; white-space:nowrap; pointer-events:none; display:none; }
+  .wbox.sel .tag, .wbox:hover .tag { display:block; }  /* nome so no selecionado e ao passar o mouse */
+  .wbox.sel .tag { background:var(--selc); color:#111; font-weight:600; }
+  .wbox.sel .rs { background:var(--selc); }
+  .swdel { position:absolute; top:-6px; right:-6px; width:14px; height:14px; line-height:13px; text-align:center; font-size:11px; border-radius:50%; background:#2a2a36; color:#ddd; border:1px solid #666; display:none; }
+  .sw:hover .swdel { display:block; } .swdel:hover { background:#c0392b; color:#fff; border-color:#c0392b; }
+  #cp { position:fixed; z-index:60; background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:12px; box-shadow:0 12px 40px rgba(0,0,0,.6); width:344px; }
+  #cp .sv { position:relative; width:320px; height:240px; border-radius:6px; cursor:crosshair; touch-action:none; }
+  #cp .sv .w, #cp .sv .b { position:absolute; inset:0; border-radius:6px; }
+  #cp .sv .w { background:linear-gradient(to right, #fff, rgba(255,255,255,0)); }
+  #cp .sv .b { background:linear-gradient(to top, #000, rgba(0,0,0,0)); }
+  #cp .knob { position:absolute; width:16px; height:16px; margin:-8px 0 0 -8px; border:2px solid #fff; border-radius:50%; box-shadow:0 0 0 1px #000, inset 0 0 0 1px #000; pointer-events:none; }
+  #cp .hue { position:relative; width:320px; height:20px; margin-top:12px; border-radius:6px; cursor:pointer; touch-action:none;
+    background:linear-gradient(to right, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00); }
+  #cp .hue .knob { top:50%; }
+  #cp .row2 { display:flex; gap:8px; align-items:center; margin-top:12px; }
+  #cp .cmp { display:flex; width:96px; height:34px; border-radius:6px; overflow:hidden; border:1px solid #555; }
+  #cp .cmp span { flex:1; cursor:pointer; }
+  #cp .sws { display:flex; flex-wrap:wrap; gap:5px; margin-top:12px; max-height:64px; overflow:auto; }
+  #cp .sws span { width:22px; height:22px; border-radius:4px; border:1px solid #555; cursor:pointer; }
+  .mgtabs { display:flex; gap:6px; padding:10px 16px 0; border-bottom:2px solid var(--selc); }
+  .mgtabs button { display:flex; flex-direction:column; align-items:flex-start; gap:2px; padding:8px 18px; border:1px solid transparent; border-bottom:none; border-radius:8px 8px 0 0; background:#14141a; color:var(--dim); opacity:.55; }
+  .mgtabs button:hover { opacity:.85; }
+  .mgtabs button b { font-size:14px; color:var(--txt); } .mgtabs button small { font-size:11px; }
+  /* aba selecionada: faixa laranja no topo, fundo claro, texto cheio e "encaixada" na linha laranja */
+  .mgtabs button.on { opacity:1; background:#2a2a36; border-color:var(--selc); border-top:4px solid var(--selc); box-shadow:0 -4px 14px rgba(255,140,26,.25); padding-top:6px;
+    position:relative; margin-bottom:-2px; border-bottom:2px solid #2a2a36; }  /* cobre a linha laranja embaixo da aba ativa */
+  .mgtabs button.on b { color:var(--selc); font-size:15px; } .mgtabs button.on small { color:var(--txt); }
+  .band { position:absolute; border:1px solid var(--acc); background:rgba(79,140,255,.15); pointer-events:none; }
+  .wbox .rs { position:absolute; right:-5px; bottom:-5px; width:10px; height:10px; background:var(--acc); cursor:nwse-resize; border-radius:2px; display:none; }
+  .wbox.sel .rs { display:block; }
+  button, select, input { background:#2a2a36; color:var(--txt); border:1px solid var(--line); border-radius:4px; padding:4px 8px; font:inherit; }
+  button { cursor:pointer; } button:hover { border-color:var(--acc); } button.primary { background:var(--acc); border-color:var(--acc); }
+  button.danger:hover { border-color:#ff5050; color:#ff8080; }
+  input[type=number] { width:70px; } input[type=color] { width:36px; height:28px; padding:0 2px; }
+  .list div { padding:5px 8px; border-radius:4px; cursor:pointer; display:flex; justify-content:space-between; align-items:center; }
+  .list div:hover { background:#2a2a36; } .list div.sel { background:var(--selc); color:#111; font-weight:600; }
+  .list div.off .nm, .list div.off .t { opacity:.4; }
+  .list .nm { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } .list .br { color:var(--dim); margin-right:4px; }
+  .list .cond { color:var(--selc); margin-left:6px; font-size:12px; } .list div.sel .cond { color:#111; }
+  .list input.rename { flex:1; min-width:0; padding:2px 4px; font:inherit; }
+  .list .ren { background:none; border:none; padding:0 2px 0 6px; cursor:pointer; font-size:13px; opacity:0; width:auto; }
+  .list div:hover .ren, .list div.sel .ren { opacity:.7; } .list .ren:hover { opacity:1; }
+  .list .eye { background:none; border:none; padding:0 2px 0 8px; cursor:pointer; font-size:13px; opacity:.7; width:auto; }
+  .list .eye:hover { opacity:1; }
+  .list .t { font-size:11px; opacity:.7; }
+  .add { display:grid; grid-template-columns:1fr; gap:4px; margin:8px 0; }
+  .add [data-pane] { display:grid; grid-template-columns:1fr; gap:4px; } .add [data-pane][hidden] { display:none; }
+  .add .feat { display:flex; align-items:center; gap:6px; margin:4px 0 2px; font-weight:600; cursor:pointer; }
+  .addtabs { display:flex; gap:4px; border-bottom:2px solid var(--selc); margin-bottom:4px; }
+  .addtabs button { flex:1 1 auto; min-width:0; padding:6px 4px; font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; border-radius:6px 6px 0 0; border-bottom:none; opacity:.55; }  /* cabem na coluna em qualquer idioma */
+  .addtabs button.on { opacity:1; color:var(--selc); font-weight:bold; border-top:3px solid var(--selc); background:#2a2a36; }
+  .list { margin-bottom:4px; }
+  .prop { display:grid; grid-template-columns: 100px 1fr; gap:6px 8px; align-items:center; margin-bottom:6px; }
+  .prop label { color:var(--dim); font-size:12px; }
+  .prop input[type=text], .prop select { width:100%; }
+  h3 { font-size:12px; text-transform:uppercase; color:var(--dim); margin:10px 0 6px; letter-spacing:.05em; }
+  .note { font-size:12px; color:var(--warn); margin-top:8px; }
+  .muted { font-size:12px; color:var(--dim); }
+  #status { margin-left:auto; color:var(--dim); font-size:12px; }
+  .row { display:flex; gap:4px; margin-top:6px; }
+  /* abas Layouts / Tema */
+  #topnav { gap:10px; }
+  .vtabs { display:flex; } .vtabs button { padding:7px 18px; font-size:14px; border-radius:0; background:#14141a; color:var(--dim); }
+  .vtabs button:first-child { border-radius:6px 0 0 6px; } .vtabs button:last-child { border-radius:0 6px 6px 0; }
+  .vtabs button.on { background:var(--acc); border-color:var(--acc); color:#fff; font-weight:600; }
+  body.v-home #editbar, body.v-home main, body.v-theme #editbar, body.v-theme main { display:none; }
+  .view { display:none; flex:1; overflow:auto; padding:18px 22px; }
+  body.v-home #homeView, body.v-theme #themeView { display:block; }
+  .slots { display:grid; grid-template-columns:repeat(4, minmax(200px, 1fr)); gap:16px; max-width:1200px; }
+  .slot { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:14px; text-align:center; display:flex; flex-direction:column; align-items:center; gap:8px; }
+  .slot h4 { margin:0; font-size:15px; } .slot .when { color:var(--dim); font-size:12px; margin-top:-6px; }
+  .slot img { width:180px; aspect-ratio:2/3; object-fit:contain; background:#000; border-radius:6px; }
+  .slot .off { width:180px; aspect-ratio:2/3; display:flex; align-items:center; justify-content:center; border:1px dashed var(--line); border-radius:6px; color:var(--dim); font-size:12px; padding:10px; }
+  .slot select { width:100%; }
+  .ttag { display:inline-block; font-size:11px; padding:1px 8px; border-radius:10px; }
+  .ttag.t { background:#4fc3f722; color:#4fc3f7; border:1px solid #4fc3f766; }
+  .ttag.f { background:#ffb34722; color:var(--warn); border:1px solid #ffb34766; }
+  .thgrid { display:grid; grid-template-columns:repeat(auto-fill, minmax(124px, 1fr)); gap:12px; }
+  .thc { background:var(--panel); border:2px solid var(--line); border-radius:10px; padding:8px; text-align:center; cursor:pointer; position:relative; }
+  .thc:hover { border-color:#4f8cff88; } .thc.on { border-color:var(--acc); box-shadow:0 0 0 2px #4f8cff55; }
+  .thc img { width:100%; aspect-ratio:2/3; object-fit:contain; background:#000; border-radius:5px; display:block; }
+  .thc b { display:block; margin-top:5px; font-size:12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .thc .dots { display:flex; gap:2px; justify-content:center; margin-top:4px; }
+  .thc .dots i { width:10px; height:10px; border-radius:50%; display:inline-block; border:1px solid #0006; }
+  .thc .act { display:flex; gap:4px; justify-content:center; margin-top:6px; } .thc .act button { padding:2px 8px; font-size:11px; }
+  .thc .chk { position:absolute; top:4px; right:8px; color:var(--acc); font-weight:700; }
+  .modebar { display:flex; gap:14px; align-items:flex-start; margin:4px 0 10px; padding:12px 16px; background:var(--panel); border:1px solid var(--line); border-left:4px solid var(--acc); border-radius:10px; max-width:1400px; flex-wrap:wrap; }
+  .modebar label { font-size:15px; font-weight:600; color:var(--dim); margin-top:12px; }
+  .modebar select { font-size:20px; font-weight:700; padding:8px 14px; min-width:270px; border:2px solid var(--acc); border-radius:8px; background:#1a2033; color:#fff; cursor:pointer; }
+  .modebar select:hover { background:#22293f; } .modebar select option { font-size:20px; font-weight:600; padding:8px 12px; }
+  .modebar .modepick { display:flex; flex-direction:column; gap:6px; }
+  .modebar .modewhen { font-size:14px; color:var(--txt); opacity:.85; padding-left:2px; }
+  .lygrid { display:grid; grid-template-columns:repeat(auto-fill, minmax(190px, 1fr)); gap:14px; max-width:1400px; }
+  .lyc { background:var(--panel); border:2px solid var(--line); border-radius:10px; padding:10px; cursor:pointer; display:flex; flex-direction:column; align-items:center; gap:6px; position:relative; text-align:center; }
+  .lyc:hover { border-color:#4f8cff88; } .lyc.on { border-color:var(--acc); box-shadow:0 0 0 2px #4f8cff55; }
+  .lyc img, .lyc .offimg { width:100%; aspect-ratio:2/3; object-fit:contain; background:#000; border-radius:6px; }
+  .lyc .offimg { display:flex; align-items:center; justify-content:center; flex-direction:column; color:var(--dim); font-size:13px; border:1px dashed var(--line); background:#14141a; line-height:1.6; }
+  .lyc .offimg small { font-size:11px; padding:0 10px; }
+  .lyc b { word-break:break-all; } .lyc .chk { position:absolute; top:6px; right:8px; background:var(--acc); color:#fff; font-size:11px; font-weight:700; padding:1px 8px; border-radius:10px; }
+  .lyc .act { display:flex; gap:4px; width:100%; margin-top:2px; }
+  .lyc .lyedit { flex:1; background:var(--selc); border-color:var(--selc); color:#111; font-weight:700; font-size:14px; padding:8px 10px; border-radius:6px; }
+  .lyc .lyedit:hover { background:#ffa64d; border-color:#ffa64d; color:#000; }
+  .throws { display:grid; grid-template-columns:repeat(auto-fill, minmax(620px, 1fr)); gap:12px; }
+  .thr { display:flex; gap:12px; background:var(--panel); border:2px solid var(--line); border-radius:10px; padding:10px; cursor:pointer; }
+  .thr:hover { border-color:#4f8cff88; } .thr.on { border-color:var(--acc); box-shadow:0 0 0 2px #4f8cff55; }
+  .thname { width:110px; flex:none; display:flex; flex-direction:column; gap:6px; }
+  .thname b { font-size:15px; } .thname .chk { color:var(--acc); font-weight:700; font-size:12px; }
+  .thname .dots { display:flex; gap:2px; flex-wrap:wrap; } .thname .dots i { width:12px; height:12px; border-radius:50%; display:inline-block; border:1px solid #0006; }
+  .thname .act { display:flex; flex-direction:column; gap:5px; margin-top:auto; } .thname .act button { width:100%; padding:4px 8px; font-size:12px; }
+  .thshots { flex:1; display:grid; grid-template-columns:repeat(4, 1fr); gap:8px; min-width:0; }
+  .thshots figure { margin:0; text-align:center; } .thshots figcaption { font-size:10px; color:var(--dim); margin-top:3px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .thshots img { width:100%; aspect-ratio:2/3; object-fit:contain; background:#000; border-radius:5px; display:block; }
+  .warnbox { background:#ffb34714; border:1px solid #ffb34766; border-radius:8px; padding:10px 12px; font-size:13px; margin:0 0 14px; max-width:1200px; }
+  .infobox { background:#4f8cff14; border:1px solid #4f8cff55; border-radius:8px; padding:10px 12px; font-size:13px; }
+  /* campo de cor: Do tema / Fixa */
+  .seg { display:inline-flex; } .seg button { padding:2px 10px; font-size:12px; border-radius:0; background:#14141a; color:var(--dim); }
+  .seg button:first-child { border-radius:5px 0 0 5px; } .seg button:last-child { border-radius:0 5px 5px 0; }
+  .seg button.on { background:var(--acc); border-color:var(--acc); color:#fff; font-weight:600; }
+  .rb { width:22px; height:22px; border-radius:50%; border:2px solid #0009; cursor:pointer; display:inline-block; }
+  .rb.on { outline:2px solid #fff; outline-offset:2px; }
+  /* janela Apoiar */
+  #btnSupport { background:#3a2a18; border-color:#7a5520; color:#ffd9a0; }
+  #supVeil { position:fixed; inset:0; background:#000a; display:flex; align-items:center; justify-content:center; z-index:60; }
+  #supBox { background:var(--panel); border:1px solid var(--line); border-radius:12px; width:min(560px,94vw); padding:22px 26px; box-shadow:0 10px 40px #0008; }
+  #supBox h2 { margin:0 0 4px; font-size:20px; } #supBox p.lead { color:var(--dim); margin:0 0 18px; }
+  #supBox .opt { border:1px solid var(--line); border-radius:10px; padding:14px 16px; margin-bottom:12px; background:#ffffff06; }
+  #supBox .opt h3 { margin:0 0 8px; font-size:15px; }
+  #supBox .kofi { background:#29abe0; border:0; color:#fff; font-weight:600; padding:9px 16px; border-radius:8px; font-size:14px; cursor:pointer; }
+  #supBox .pixrow { display:flex; gap:16px; align-items:center; } #supBox .qr { background:#fff; border-radius:8px; padding:6px; flex:none; line-height:0; }
+  #supBox .keybox { display:flex; gap:6px; margin:4px 0 10px; }
+  #supBox .keybox code { flex:1; min-width:0; background:#0004; border:1px solid var(--line); border-radius:6px; padding:6px 8px; font:12px Consolas,monospace; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; user-select:all; }
+  #supBox .small { color:var(--dim); font-size:12px; } #supBox .foot { text-align:right; margin-top:6px; }
+  /* janela Sobre (usa a mesma caixa da Apoiar) */
+  #btnAbout.upd::after { content:""; display:inline-block; width:8px; height:8px; border-radius:50%; background:#4caf50; margin-left:6px; vertical-align:middle; }
+  #supBox .ver { color:var(--dim); font-size:14px; font-weight:400; margin-left:6px; }
+  #supBox .row2 { display:flex; gap:8px; flex-wrap:wrap; margin-top:8px; }
+  #supBox pre.lic { max-height:240px; overflow:auto; background:#0004; border:1px solid var(--line); border-radius:6px; padding:8px 10px; font:11px/1.45 Consolas,monospace; white-space:pre-wrap; margin:10px 0 0; }
+  #supBox .updok { color:#7bd88f; } #supBox .updnew { color:#ffd9a0; font-weight:600; }
+</style>
+</head>
+<body>
+<header id="topnav">
+  <div class="vtabs"><button data-view="home" id="tabLayouts">📐 Layouts</button><button data-view="theme" id="tabTheme">🎨 Tema</button></div>
+  <span id="status"></span>
+  <button id="btnWeather" title="Cidade da previsão do tempo (vale pra todos os layouts)" style="display:inline-flex;align-items:center;gap:6px"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg><span>Clima</span></button>
+  <button id="btnAlerts" title="Limites de temperatura (vale pra todos os layouts)">⚠ Alertas</button>
+  <button id="btnSupport" title="O app é grátis; se ele te ajuda, dá pra apoiar com um café" style="display:none">☕ Apoiar</button>
+  <button id="btnAbout" title="Versão, licença e atualizações">ℹ Sobre</button>
+  <button id="btnShutdown" class="danger" title="Encerra o servidor do editor (o dashboard continua)">Desligar editor</button>
+</header>
+<header id="editbar">
+  <button id="btnHome" title="Voltar pra lista de layouts">← Voltar</button>
+  <label>Editando <select id="layoutSel"></select></label>
+  <button id="btnManage" title="Renomear, duplicar, excluir, ver a pasta">☰ Layouts</button>
+  <button id="btnNew">Novo</button>
+  <button id="btnSave">Salvar</button>
+  <button id="btnApply" class="primary">Salvar e aplicar na tela</button>
+  <button id="btnDelete" class="danger">Excluir</button>
+  <button id="btnUndo" title="Ctrl+Z" disabled>↶ Desfazer</button>
+  <button id="btnRedo" title="Ctrl+Y" disabled>↷ Refazer</button>
+  <label>Tela <select id="panel" title="Tamanho da tela deste layout. Numa tela de outro tamanho a imagem é ajustada (escala, centralizada)."></select></label>
+  <label>Orientação <select id="orient"><option value="portrait">Retrato</option><option value="landscape">Paisagem</option><option value="portrait_rev">Retrato invertido</option><option value="landscape_rev">Paisagem invertida</option></select></label>
+  <label>Brilho <input type="number" id="bright" min="0" max="100"></label>
+  <label>Atualiza dados (s) <input type="number" id="interval" min="0.2" step="0.1"></label>
+  <label>Zoom <select id="zoom"><option>1</option><option selected>1.4</option><option>1.8</option></select></label>
+  <label title="mostra a grade no canvas"><input type="checkbox" id="gridOn"> Grade <select id="gridStep"><option>4</option><option selected>8</option><option>10</option><option>16</option></select> px</label>
+  <label title="mostra o contorno de todos os componentes, mesmo sem selecionar"><input type="checkbox" id="marksOn"> Contornos</label>
+  <label title="gruda na grade e nas bordas/centros dos outros widgets (Ctrl durante o arrasto desliga)"><input type="checkbox" id="snapOn" checked> Snap</label>
+</header>
+<div id="homeView" class="view"></div>
+<div id="themeView" class="view"></div>
+<main>
+  <aside>
+    <h3>Adicionar widget</h3>
+    <div class="add" id="addBtns"></div>
+    <div class="muted" data-i18n-html="help_canvas">Passe o mouse sobre a prévia pra ver cada widget; clique pra selecionar, arraste pra mover, canto laranja pra redimensionar. <b>Ctrl+clique</b> ou <b>arraste no fundo</b> pra selecionar vários (movem, duplicam e apagam juntos). Setas movem 1 px (Shift = 10). Delete remove.</div>
+  </aside>
+  <section id="stageWrap"><div id="stage"><img id="preview" alt=""><div id="grid"></div><div id="guideV" class="guide"></div><div id="guideH" class="guide"></div><div id="measure"></div></div></section>
+  <aside class="right">
+    <h3>Widgets na tela</h3>
+    <div class="list" id="wlist"></div>
+  </aside>
+  <aside class="right">
+    <h3>Propriedades</h3>
+    <div id="props" class="muted">Selecione um widget.</div>
+    <div id="gifnote" class="note"></div>
+    <h3>Paleta</h3>
+    <div id="palette" class="muted">carregando…</div>
+    <h3>Dados ao vivo</h3>
+    <div id="live" class="muted"></div>
+  </aside>
+</main>
+<script>
+const TYPE_NAMES = {clock:"Relógio", date:"Data", text:"Texto / valor", bar:"Barra", arc:"Arco", ring:"Círculo", graph:"Gráfico", cores:"Núcleos CPU", box:"Caixa", image:"Imagem", gif:"GIF", weather:"Clima agora", forecast:"Previsão", weather_icon:"Ícone do clima", weather_value:"Clima: dado", media:"Tocando agora", media_cover:"Mídia: capa", media_value:"Mídia: dado", media_progress:"Mídia: progresso", spectrum:"Equalizador"};
+const MFIELDS = [["title","Título"],["artist","Artista"],["album","Álbum"],["app","App"],["time","Tempo (1:23 / 3:45)"],["elapsed","Tempo decorrido"],["remaining","Tempo restante"]];
+const MEDIA_TYPES = ["media", "media_cover", "media_value", "media_progress", "spectrum"];
+const WFIELDS = [["temp","Temperatura"],["feels","Sensação térmica"],["minmax","Máx/mín"],["max","Máxima"],["min","Mínima"],["cond","Condição"],["rain","Chance de chuva"],["humidity","Umidade"],["wind","Vento"],["city","Cidade"]];
+const WHEN_OPS = [["has","tiver valor"],["empty","estiver sem valor"],["gt","for maior que"],["lt","for menor que"],["eq","for igual a"],["ne","for diferente de"]];
+const WEATHER_TYPES = ["weather", "forecast", "weather_icon", "weather_value"];
+const esc = t => String(t).replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"})[c]);
+function displayName(wd) { return wd.name ? esc(wd.name) : typeName(wd); }  // nome dado pelo usuario ou o tipo
+function typeName(wd) {  // nome do widget na lista/etiquetas (o "dado de clima" mostra qual dado e)
+  if (wd.type === "weather_value") { const f = WFIELDS.find(([k]) => k === wd.field); return "Clima: " + (f ? f[1] : wd.field); }
+  if (wd.type === "media_value") { const f = MFIELDS.find(([k]) => k === wd.field); return "Mídia: " + (f ? f[1] : wd.field); }
+  return TYPE_NAMES[wd.type];
+}
+const SCHEMA = {
+  clock: [["format","text","Formato (strftime)"],["font","number","Fonte px"],["bold","bool","Negrito"],["color","color","Cor"],["align","align","Alinhar"]],
+  date:  [["format","text","Formato (strftime)"],["font","number","Fonte px"],["bold","bool","Negrito"],["color","color","Cor"],["align","align","Alinhar"]],
+  text:  [["label","text","Prefixo"],["source","source","Fonte de dado"],["hide_empty","bool","Ocultar sem valor"],["alert_colors","bool","Cores de alerta"],["format","text","Formato ex. {v:.0f}%"],["font","number","Fonte px"],["bold","bool","Negrito"],["color","color","Cor"],["align","align","Alinhar"],["scroll","bool","Rolar texto comprido"]],
+  bar:  [["label","text","Rótulo"],["source","source","Fonte de dado"],["hide_empty","bool","Ocultar sem valor"],["alert_colors","bool","Cores de alerta"],["sub","source","Subtexto (fonte)"],["color","color","Cor"],["text_color","color","Cor do número"],["track","color","Cor do trilho"],["font","number","Fonte px"],["show_value","bool","Mostrar valor"]],
+  arc:   [["label","text","Rótulo"],["source","source","Fonte de dado"],["hide_empty","bool","Ocultar sem valor"],["alert_colors","bool","Cores de alerta"],["color","color","Cor"],["text_color","color","Cor do número"],["track","color","Cor do trilho"],["font","number","Fonte px"],["thickness","number","Espessura"]],
+  ring:  [["label","text","Rótulo"],["source","source","Fonte de dado"],["hide_empty","bool","Ocultar sem valor"],["alert_colors","bool","Cores de alerta"],["color","color","Cor"],["text_color","color","Cor do número"],["track","color","Cor do trilho"],["font","number","Fonte px"],["thickness","number","Espessura"]],
+  graph: [["label","text","Rótulo"],["source","source","Fonte de dado"],["hide_empty","bool","Ocultar sem valor"],["alert_colors","bool","Cores de alerta"],["color","color","Cor"],["text_color","color","Cor do número"],["bg","coloropt","Fundo"],["fill","bool","Preencher"],["seconds","number","Janela (s)"]],
+  cores: [["color","color","Cor"]],
+  box:   [["fill","coloropt","Preenchimento"],["outline","coloropt","Borda"],["radius","number","Raio"],["margin","number","Margem interna"],["hide_empty","bool","Ocultar quando os filhos estiverem sem valor"]],
+  image: [["file","file","Arquivo"],["fit","bool","Manter proporção"],["align","align","Conteúdo na caixa"],["valign","valign","Conteúdo vertical"]],
+  weather: [["orient","orient","Orientação"],["color","color","Cor"],["sub_color","color","Cor secundária"],["font","number","Fonte px"],["icon_style","iconstyle","Ícones"],["show_cond","bool","Mostrar condição"],["show_minmax","bool","Mostrar máx/mín e chuva"]],
+  forecast: [["orient","orient","Orientação"],["days","number","Dias"],["skip_today","bool","Começar amanhã"],["color","color","Cor"],["sub_color","color","Cor secundária"],["font","number","Fonte px"],["icon_style","iconstyle","Ícones"]],
+  weather_value: [["field","wfield","Dado"],["day","daysel","Dia (máx/mín, condição, chuva)"],["font","number","Fonte px (máxima)"],["bold","bool","Negrito"],["color","color","Cor"],["align","align","Alinhar"]],
+  media: [["orient","orient","Orientação"],["show_cover","bool","Mostrar capa"],["show_artist","bool","Mostrar artista"],["show_app","bool","Mostrar app"],["show_progress","bool","Mostrar progresso"],["scroll","bool","Rolar texto comprido"],["hide_empty","bool","Ocultar quando nada tocar"],["bg","coloropt","Fundo"],["color","color","Cor"],["sub_color","color","Cor secundária"],["accent","color","Cor do progresso"],["track","color","Cor do trilho"],["font","number","Fonte px"]],
+  media_cover: [["radius","number","Raio"],["fit","coverfit","Ajuste"],["hide_empty","bool","Ocultar quando nada tocar"]],
+  media_value: [["field","mfield","Dado"],["font","number","Fonte px (máxima)"],["bold","bool","Negrito"],["color","color","Cor"],["align","align","Alinhar"],["scroll","bool","Rolar texto comprido"],["hide_empty","bool","Ocultar quando nada tocar"]],
+  media_progress: [["color","color","Cor"],["track","color","Cor do trilho"],["hide_empty","bool","Ocultar quando nada tocar"]],
+  spectrum: [["bars","number","Barras"],["style","specstyle","Estilo"],["color","color","Cor"],["peaks","bool","Mostrar picos"],["peak_color","color","Cor dos picos"],["track","coloropt","Fundo das barras"]],
+  weather_icon: [["day","daysel","Mostrar"],["icon_style","iconstyle","Ícones"],["color","color","Cor (monocromático e minimalista)"]],
+  gif:   [["file","file","Arquivo"],["fit","bool","Manter proporção"],["align","align","Conteúdo na caixa"],["valign","valign","Conteúdo vertical"]],
+};
+let LIMITS = null, SOURCES = [], GIFS = [];
+let THEMES = {active: "", roles: [], themes: []};  // temas de cor (config/themes.json no servidor)
+let PAL = {recent: [], saved: {}};  // paletas (layouts/palettes.json no servidor)
+let activeColorKey = null;          // ultimo campo de cor mexido: e nele que um clique na paleta aplica
+let lay = null, name = "default", sel = -1, scale = 1.4;
+let selSet = new Set();  // indices selecionados (sel = o principal, cujas propriedades aparecem)
+const $ = id => document.getElementById(id);
+const api = (p, opt) => fetch("/api/" + p, opt).then(r => r.json());
+
+function panelSize() { const p = (LIMITS.panels || {})[lay.panel] || (LIMITS.panels || {})["320x480"]; return p ? p.size : [320, 480]; }
+function W() { const s = panelSize(); return lay.orientation.startsWith("landscape") ? s[1] : s[0]; }
+function H() { const s = panelSize(); return lay.orientation.startsWith("landscape") ? s[0] : s[1]; }
+let statusTimer = null;
+function status(t) {  // aviso rapido no topo (salvo, aplicado, copiado...): some sozinho depois de uns segundos
+  const el = $("status"); el.textContent = t; clearTimeout(statusTimer);
+  if (t) statusTimer = setTimeout(() => { el.textContent = ""; }, 6000);
+}
+
+function clampGif(w, h) {
+  w = Math.max(16, w|0); h = Math.max(16, h|0);
+  if (w > LIMITS.gif_max_w) { h = Math.max(16, Math.round(h * LIMITS.gif_max_w / w)); w = LIMITS.gif_max_w; }
+  if (h > LIMITS.gif_max_h) { w = Math.max(16, Math.round(w * LIMITS.gif_max_h / h)); h = LIMITS.gif_max_h; }
+  if (w * h > LIMITS.gif_max_area) { const k = Math.sqrt(LIMITS.gif_max_area / (w * h)); w = Math.max(16, Math.floor(w * k)); h = Math.max(16, Math.floor(h * k)); }
+  return [w, h];
+}
+function gifFps(w, h) { return Math.min(LIMITS.gif_max_fps, LIMITS.bytes_per_sec * 0.75 / (w * h * 2)); }
+
+function clampWidget(wd) {
+  if (wd.type === "gif") [wd.w, wd.h] = clampGif(wd.w, wd.h);
+  wd.w = Math.max(4, Math.min(W(), wd.w|0)); wd.h = Math.max(4, Math.min(H(), wd.h|0));
+  wd.x = Math.max(0, Math.min(W() - wd.w, wd.x|0)); wd.y = Math.max(0, Math.min(H() - wd.h, wd.y|0));
+}
+
+// ---------- stage ----------
+function drawStage() {
+  const st = $("stage");
+  st.style.width = (W() * scale) + "px"; st.style.height = (H() * scale) + "px";
+  drawGrid();
+  st.querySelectorAll(".wbox").forEach(e => e.remove());
+  drawGifOverlays();
+  lay.widgets.forEach((wd, i) => {
+    const b = document.createElement("div");
+    b.className = "wbox" + (selSet.has(i) ? " sel" : "") + ($("marksOn").checked ? " mark" : "");
+    b.style.left = wd.x * scale + "px"; b.style.top = wd.y * scale + "px";
+    b.style.width = wd.w * scale + "px"; b.style.height = wd.h * scale + "px";
+    b.innerHTML = `<span class="tag">${displayName(wd)}${wd.source ? " · " + wd.source : ""}</span><span class="rs"></span>`;
+    b.onpointerdown = e => startDrag(e, i, e.target.classList.contains("rs"));
+    st.appendChild(b);
+  });
+}
+function drawGifOverlays() {
+  // GIF de verdade por cima da previa (que vem sem os GIFs): o navegador anima no ritmo certo.
+  // Reaproveita o <img> de cada widget pra animacao nao reiniciar a cada redesenho.
+  const st = $("stage"), keep = new Set();
+  lay.widgets.forEach((wd, i) => {
+    if (wd.type !== "gif" || wd.visible === false || !wd.file) return;
+    const id = "gifov-" + (wd.id || i); keep.add(id);
+    let im = document.getElementById(id);
+    const src = "/api/imgfile?path=" + encodeURIComponent(wd.file);
+    if (!im) { im = document.createElement("img"); im.id = id; im.className = "gifov"; st.insertBefore(im, $("grid")); }
+    if (im.dataset.src !== src) { im.src = src; im.dataset.src = src; }
+    const pos = {left: "left", center: "center", right: "right"}[wd.align || "center"] + " " + {top: "top", middle: "center", bottom: "bottom"}[wd.valign || "middle"];
+    Object.assign(im.style, {left: wd.x * scale + "px", top: wd.y * scale + "px", width: wd.w * scale + "px", height: wd.h * scale + "px",
+      objectFit: wd.fit === false ? "fill" : "contain", objectPosition: pos});
+  });
+  st.querySelectorAll(".gifov").forEach(im => { if (!keep.has(im.id)) im.remove(); });
+}
+function startDrag(e, i, resize) {
+  e.preventDefault(); e.stopPropagation();
+  if (e.ctrlKey || e.shiftKey) { toggleSel(i); if (!selSet.has(i)) return; }
+  else if (!selSet.has(i)) select(i);
+  else { sel = i; drawList(); drawStage(); fillProps(); }  // clicou num ja selecionado: vira o principal, grupo continua
+  const group = resize ? [i] : withContents([...selSet], e.altKey);
+  const start = group.map(j => ({j, x: lay.widgets[j].x, y: lay.widgets[j].y, w: lay.widgets[j].w, h: lay.widgets[j].h}));
+  const sx = e.clientX, sy = e.clientY;
+  const move = ev => {
+    let dx = Math.round((ev.clientX - sx) / scale), dy = Math.round((ev.clientY - sy) / scale);
+    const snap = snapOn() && !ev.ctrlKey;
+    if (resize) {
+      const wd = lay.widgets[i]; let w = start[0].w + dx, h = start[0].h + dy;
+      if (snap) { const s = snapEdges([wd.x + w], [wd.y + h], new Set([i])); w += s.dx; h += s.dy; showGuides(s); } else hideGuides();
+      wd.w = w; wd.h = h; clampWidget(wd);
+      showMeasure(wd.x, wd.y, wd.x + wd.w, wd.y + wd.h, new Set([i]));
+    } else {
+      if (snap) {
+        const x0 = Math.min(...start.map(s => s.x)) + dx, x1 = Math.max(...start.map(s => s.x + s.w)) + dx;
+        const y0 = Math.min(...start.map(s => s.y)) + dy, y1 = Math.max(...start.map(s => s.y + s.h)) + dy;
+        const s = snapEdges([x0, (x0 + x1) / 2, x1], [y0, (y0 + y1) / 2, y1], new Set(group));
+        dx += s.dx; dy += s.dy; showGuides(s);
+      } else hideGuides();
+      moveGroup(start, dx, dy);
+      const gw = group.map(j => lay.widgets[j]);
+      showMeasure(Math.min(...gw.map(w => w.x)), Math.min(...gw.map(w => w.y)), Math.max(...gw.map(w => w.x + w.w)), Math.max(...gw.map(w => w.y + w.h)), new Set(group));
+    }
+    drawStage(); fillProps(); schedulePreview();
+  };
+  const up = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); hideGuides(); hideMeasure(); };
+  window.addEventListener("pointermove", move); window.addEventListener("pointerup", up);
+}
+// um widget e filho de uma caixa quando MAIS DA METADE da area dele esta dentro dela (antes era 100%:
+// 1 px pra fora quebrava o vinculo). Caixa so e filha de caixa maior (evita duas caixas "filhas" uma da outra).
+// Mesma regra no renderer.py (_box_children).
+function insideFrac(x0, y0, x1, y1, b) {
+  const ix = Math.max(0, Math.min(x1, b.x + b.w) - Math.max(x0, b.x)), iy = Math.max(0, Math.min(y1, b.y + b.h) - Math.max(y0, b.y));
+  const a = (x1 - x0) * (y1 - y0);
+  return a > 0 ? ix * iy / a : 0;
+}
+function inBox(w, b) {
+  if (w === b || b.type !== "box") return false;
+  if (w.type === "box" && w.w * w.h >= b.w * b.h) return false;
+  return insideFrac(w.x, w.y, w.x + w.w, w.y + w.h, b) > 0.5;
+}
+function withContents(indices, boxOnly) {
+  // uma caixa leva junto os filhos dela (Alt = so a caixa)
+  if (boxOnly) return indices;
+  const set = new Set(indices);
+  for (const i of indices) {
+    const b = lay.widgets[i]; if (b.type !== "box") continue;
+    lay.widgets.forEach((w, j) => { if (j !== i && inBox(w, b)) set.add(j); });
+  }
+  return [...set];
+}
+function moveGroup(start, dx, dy) {
+  // limita o deslocamento pra nenhum widget do grupo sair da tela
+  for (const s of start) { dx = Math.max(-s.x, Math.min(W() - s.w - s.x, dx)); dy = Math.max(-s.y, Math.min(H() - s.h - s.y, dy)); }
+  for (const s of start) { lay.widgets[s.j].x = s.x + dx; lay.widgets[s.j].y = s.y + dy; }
+}
+function toggleSel(i) {
+  if (selSet.has(i)) selSet.delete(i); else selSet.add(i);
+  sel = selSet.has(i) ? i : (selSet.size ? [...selSet].pop() : -1);
+  drawList(); drawStage(); fillProps();
+}
+document.addEventListener("keydown", e => {
+  if (["INPUT","SELECT","TEXTAREA"].includes(document.activeElement.tagName)) return;
+  if (e.ctrlKey && e.key.toLowerCase() === "v") { e.preventDefault(); pasteClip(); return; }
+  if (sel < 0) return;
+  if (e.ctrlKey && e.key.toLowerCase() === "c") { e.preventDefault(); copySel(); return; }
+  if (e.ctrlKey && e.key.toLowerCase() === "x") { e.preventDefault(); copySel(); removeWidget(); status("recortado"); return; }
+  const s = e.shiftKey ? 10 : 1; let dx = 0, dy = 0;
+  if (e.key === "ArrowLeft") dx = -s; else if (e.key === "ArrowRight") dx = s;
+  else if (e.key === "ArrowUp") dy = -s; else if (e.key === "ArrowDown") dy = s;
+  else if (e.key === "Delete") { removeWidget(); return; }
+  else if (e.key === "a" && e.ctrlKey) { e.preventDefault(); selSet = new Set(lay.widgets.map((_, i) => i)); sel = lay.widgets.length - 1; drawList(); drawStage(); fillProps(); return; }
+  else return;
+  e.preventDefault();
+  const start = withContents([...selSet], e.altKey).map(j => ({j, x: lay.widgets[j].x, y: lay.widgets[j].y, w: lay.widgets[j].w, h: lay.widgets[j].h}));
+  moveGroup(start, dx, dy); drawStage(); fillProps(); schedulePreview();
+});
+// desfazer / refazer valem em qualquer lugar da pagina (fora de campos de texto com o cursor dentro)
+document.addEventListener("keydown", e => {
+  if (!e.ctrlKey) return;
+  const k = e.key.toLowerCase();
+  if (k === "z" && !e.shiftKey) { e.preventDefault(); undo(); }
+  else if (k === "y" || (k === "z" && e.shiftKey)) { e.preventDefault(); redo(); }
+}, true);
+
+// ---------- copiar / colar (Ctrl+C, Ctrl+X, Ctrl+V) ----------
+let clip = null;
+function copySel() {
+  if (!selSet.size) return;
+  clip = withContents([...selSet], false).sort((a, b) => a - b).map(i => JSON.parse(JSON.stringify(lay.widgets[i])));
+  try { localStorage.setItem("usbmon_clip", JSON.stringify(clip)); } catch (e) {}  // sobrevive a F5 e vale entre layouts
+  status(clip.length + " widget(s) copiado(s)");
+}
+function pasteClip() {
+  let c = clip;
+  if (!c) { try { c = JSON.parse(localStorage.getItem("usbmon_clip") || "null"); } catch (e) {} }
+  if (!c || !c.length) { status("nada copiado"); return; }
+  const copies = c.map((w, k) => { const n = JSON.parse(JSON.stringify(w)); n.id = n.type + Date.now() + k; n.x += 10; n.y += 10; clampWidget(n); return n; });
+  const base = lay.widgets.length; lay.widgets.push(...copies);
+  clip = copies.map(w => JSON.parse(JSON.stringify(w)));  // proximo Ctrl+V cai 10 px mais abaixo, em cascata
+  selSet = new Set(copies.map((_, k) => base + k)); sel = base + copies.length - 1;
+  drawList(); drawStage(); fillProps(); schedulePreview(); status(copies.length + " widget(s) colado(s)");
+}
+
+// ---------- historico (desfazer / refazer) ----------
+let hist = [], histPos = -1, histTimer = null;
+function commit(now) {
+  clearTimeout(histTimer);
+  const f = () => { const s = JSON.stringify(lay); saveDraft(s); if (hist[histPos] === s) return; hist = hist.slice(0, histPos + 1); hist.push(s); if (hist.length > 100) hist.shift(); histPos = hist.length - 1; updateUndoButtons(); };
+  if (now) f(); else histTimer = setTimeout(f, 300);  // junta uma sequencia de arrasto/digitacao num passo so
+}
+// ---------- rascunho + conexao ----------
+// Mudancas nao salvas ficam guardadas no navegador: se o servidor do editor cair (ou a janela fechar),
+// ao abrir o layout de novo o editor oferece recuperar.
+let savedJSON = null;
+const DRAFT_KEY = "usbmon_draft";
+function saveDraft(s) {
+  try {
+    if (!name) return;
+    if (s === savedJSON) localStorage.removeItem(DRAFT_KEY);
+    else localStorage.setItem(DRAFT_KEY, JSON.stringify({name, lay: s, t: Date.now()}));
+  } catch (e) {}
+}
+function markSaved() { savedJSON = JSON.stringify(lay); try { localStorage.removeItem(DRAFT_KEY); } catch (e) {} }
+function offerDraft() {
+  let d = null; try { d = JSON.parse(localStorage.getItem(DRAFT_KEY) || "null"); } catch (e) {}
+  const old = $("draftBar"); if (old) old.remove();
+  if (!d || d.name !== name || d.lay === savedJSON) return;
+  const b = document.createElement("div"); b.id = "draftBar";
+  b.style.cssText = "position:fixed;left:50%;top:70px;transform:translateX(-50%);background:#ffb347;color:#111;padding:10px 16px;border-radius:8px;font-weight:600;z-index:61;display:flex;gap:12px;align-items:center;box-shadow:0 4px 18px rgba(0,0,0,.5)";
+  b.innerHTML = `<span>Este layout tem alterações que não foram salvas (${new Date(d.t).toLocaleString()}).</span><button id="draftGo" class="primary">Recuperar</button><button id="draftNo">Descartar</button>`;
+  document.body.appendChild(b);
+  $("draftGo").onclick = () => { b.remove(); restore(d.lay); commit(true); status("alterações recuperadas: clique em Salvar pra gravar"); };
+  $("draftNo").onclick = () => { b.remove(); try { localStorage.removeItem(DRAFT_KEY); } catch (e) {} };
+}
+let offline = false;
+function setOffline(v) {
+  if (v === offline) return;
+  offline = v;
+  const old = $("offBar"); if (old) old.remove();
+  if (v) {
+    const b = document.createElement("div"); b.id = "offBar";
+    b.style.cssText = "position:fixed;left:0;right:0;top:0;background:#c62828;color:#fff;padding:10px 16px;font-weight:600;z-index:70;text-align:center;box-shadow:0 4px 18px rgba(0,0,0,.5)";
+    b.textContent = "Sem conexão com o servidor do editor: as mudanças não vão pra tela nem são salvas (ficam guardadas aqui). Abra o editor de novo pelo ícone da bandeja ou pelo atalho USB Screen.";
+    document.body.appendChild(b);
+  }
+}
+async function postOk(url, body) {
+  // POST que avisa de verdade quando falha (antes um servidor desligado passava calado)
+  let r;
+  try { r = await fetch(url, {method: "POST", body}); }
+  catch (e) { setOffline(true); alert("Não consegui falar com o servidor do editor (ele está desligado). Suas alterações ficam guardadas: abra o editor de novo pelo ícone da bandeja ou pelo atalho USB Screen."); return null; }
+  if (!r.ok) { let m = ""; try { m = (await r.json()).error || ""; } catch (e) {} alert("Erro ao salvar" + (m ? ": " + m : "")); return null; }
+  return r;
+}
+function resetHistory() { clearTimeout(histTimer); hist = [JSON.stringify(lay)]; histPos = 0; updateUndoButtons(); }
+function restore(s) {
+  lay = JSON.parse(s);
+  selSet = new Set([...selSet].filter(i => i < lay.widgets.length)); sel = selSet.size ? Math.min(sel, lay.widgets.length - 1) : -1;
+  $("panel").value = lay.panel || "320x480"; $("orient").value = lay.orientation; $("bright").value = lay.brightness; $("interval").value = lay.interval;
+  drawList(); drawStage(); fillProps(); renderPalette(); clearTimeout(pvTimer); pvTimer = setTimeout(refreshPreview, 100); updateUndoButtons();
+}
+function undo() { commit(true); if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); if (histPos > 0) { histPos--; restore(hist[histPos]); status("desfeito"); } }
+function redo() { if (histPos < hist.length - 1) { histPos++; restore(hist[histPos]); status("refeito"); } }
+function updateUndoButtons() { $("btnUndo").disabled = histPos <= 0; $("btnRedo").disabled = histPos >= hist.length - 1; }
+
+// ---------- preview ----------
+let pvTimer = null, pvBusy = false;
+function schedulePreview() { clearTimeout(pvTimer); pvTimer = setTimeout(refreshPreview, 200); commit(); }
+async function refreshPreview() {
+  if (pvBusy || !lay || view !== "edit") return; pvBusy = true;  // so atualiza a previa com o editor aberto
+  try {
+    const r = await fetch("/api/preview?nogif=1", {method:"POST", body: JSON.stringify(lay)});
+    if (r.ok) { const url = URL.createObjectURL(await r.blob()); const old = $("preview").src; $("preview").src = url; if (old) URL.revokeObjectURL(old); }
+  } catch (e) { if (!offline) ping(); } finally { pvBusy = false; }
+}
+setInterval(refreshPreview, 1000);  // dados ao vivo + GIF se mexendo
+
+// ---------- lista / props ----------
+function select(i) { sel = i; selSet = i < 0 ? new Set() : new Set([i]); drawList(); drawStage(); fillProps(); }
+function parentIndex(i) {
+  // pai direto = a menor caixa da qual o widget e filho (regra inBox: mais da metade dentro)
+  const w = lay.widgets[i]; let best = -1;
+  lay.widgets.forEach((b, j) => { if (j !== i && inBox(w, b) && (best < 0 || b.w * b.h < lay.widgets[best].w * lay.widgets[best].h)) best = j; });
+  return best;
+}
+let lastRowClick = {i: -1, t: 0};
+function startRename(i) {
+  // renomear direto na lista (Enter salva, Esc cancela, vazio volta pro nome do tipo)
+  const wd = lay.widgets[i], d = $("wlist").querySelector(`[data-i="${i}"]`); if (!d) return;
+  const nm = d.querySelector(".nm"), inp = document.createElement("input");
+  inp.type = "text"; inp.value = wd.name || ""; inp.placeholder = typeName(wd).replace(/<[^>]*>/g, ""); inp.className = "rename"; inp.maxLength = 40;
+  nm.replaceWith(inp); inp.focus(); inp.select();
+  let done = false;
+  const finish = ok => {
+    if (done) return; done = true;
+    if (ok) { const v = inp.value.trim(); if (v) wd.name = v; else delete wd.name; schedulePreview(); }
+    drawList(); drawStage(); if (sel === i) fillProps();
+  };
+  inp.onkeydown = e => { e.stopPropagation(); if (e.key === "Enter") finish(true); else if (e.key === "Escape") finish(false); };
+  inp.onblur = () => finish(true); inp.onclick = e => e.stopPropagation();
+}
+function drawList() {
+  // arvore: filhos indentados embaixo da caixa; olho liga/desliga a visibilidade (caixa oculta esconde os filhos)
+  const l = $("wlist"); l.innerHTML = "";
+  const par = lay.widgets.map((_, i) => parentIndex(i)), kids = {};
+  par.forEach((p, i) => (kids[p] = kids[p] || []).push(i));
+  const row = (i, depth, hiddenByParent) => {
+    const wd = lay.widgets[i], off = wd.visible === false;
+    const d = document.createElement("div"); d.className = (selSet.has(i) ? "sel" : "") + (off || hiddenByParent ? " off" : "");
+    d.style.paddingLeft = (8 + depth * 16) + "px";
+    const cond = wd.when_source ? `<span class="cond" title="Mostrar quando: ${wd.when_source}">◐</span>` : "";
+    d.innerHTML = `<span class="nm">${depth ? '<span class="br">└</span>' : ""}${displayName(wd)}${cond}</span><span class="t">${wd.name ? typeName(wd) : esc(wd.source || wd.label || "")}</span>`
+      + `<button class="ren" title="Renomear">✎</button><button class="eye" title="${off ? "Mostrar" : "Ocultar"}">${off ? "◌" : "👁"}</button>`;
+    d.dataset.i = i;
+    d.title = "Duplo clique (ou ✎) pra renomear";
+    d.onclick = ev => {
+      // duplo clique "manual": o 1o clique seleciona e redesenha a lista, entao o dblclick do navegador nunca dispara
+      const now = Date.now(), dbl = lastRowClick.i === i && now - lastRowClick.t < 450 && !ev.ctrlKey && !ev.shiftKey;
+      lastRowClick = {i, t: dbl ? 0 : now};
+      if (dbl) return startRename(i);
+      (ev.ctrlKey || ev.shiftKey) ? toggleSel(i) : select(i);
+    };
+    d.querySelector(".ren").onclick = ev => { ev.stopPropagation(); startRename(i); };
+    d.querySelector(".eye").onclick = ev => {
+      ev.stopPropagation();
+      wd.visible = off; drawList(); drawStage(); if (sel === i) fillProps(); schedulePreview();
+    };
+    l.appendChild(d);
+    for (const k of (kids[i] || [])) row(k, depth + 1, hiddenByParent || (off && wd.type === "box"));
+  };
+  for (const i of (kids[-1] || [])) row(i, 0, false);
+}
+function fillProps() {
+  const p = $("props"), note = $("gifnote"); note.textContent = "";
+  if (sel < 0) {  // nenhum widget selecionado: opcoes do layout (fundo e tema so deste layout)
+    p.className = "";
+    const cur = lay.theme || "";
+    p.innerHTML = `<div class="muted" style="margin-bottom:8px">Nenhum widget selecionado: estas são as opções do layout. Clique num widget pra ver as dele.</div>
+      <div class="prop"><label>Fundo</label>${colorField("background", lay.background, false)}</div>
+      <details ${cur ? "open" : ""} style="margin-top:10px"><summary class="muted" style="cursor:pointer">Avançado: tema só deste layout</summary>
+        <div class="prop" style="margin-top:8px"><label>Cores</label><select id="layTheme"><option value="">seguir o tema geral (${esc(THEMES.active)})</option>${THEMES.themes.map(t => `<option value="${esc(t.name)}" ${t.name === cur ? "selected" : ""}>${esc(t.name)}</option>`).join("")}${cur && !THEMES.themes.some(t => t.name === cur) ? `<option value="${esc(cur)}" selected>${esc(cur)} (não existe)</option>` : ""}</select></div>
+        <div class="muted" style="font-size:11px">"Seguir o tema geral" = muda junto com a aba 🎨 Tema. Escolhendo um tema aqui, este layout fica sempre com ele.</div></details>`;
+    bindColorFields(p, lay);
+    const col = p.querySelector('input[type=color][data-k="background"]');
+    col.addEventListener("input", () => { lay.background = col.value; schedulePreview(); });
+    $("layTheme").onchange = e => { lay.theme = e.target.value; fillProps(); renderPalette(); schedulePreview(); };
+    return;
+  }
+  const wd = lay.widgets[sel]; p.className = "";
+  const rows = [["x","number","X"],["y","number","Y"],["w","number","Largura"],["h","number","Altura"],["visible","bool","Visível"]].concat(SCHEMA[wd.type])
+    .concat([["when_source","whensrc","Mostrar quando"]], wd.when_source ? [["when_op","whenop","Condição"]].concat(["gt","lt","eq","ne"].includes(wd.when_op) ? [["when_value","text","Valor"]] : []) : []);
+  let html = selSet.size > 1 ? `<div class="note" style="margin:0 0 8px">${selSet.size} widgets selecionados: movem, duplicam e apagam juntos. Os valores mostrados são do principal (${typeName(wd)}); ao mudar uma propriedade (exceto posição e tamanho), ela muda em todos os selecionados que a têm.</div>` : "";
+  html += `<div class="muted" style="margin-bottom:6px">${typeName(wd)}</div><div class="prop">`
+    + `<label>Nome</label><input type="text" id="wname" maxlength="40" value="${esc(wd.name || "")}" placeholder="${typeName(wd)}">`;
+  for (const [k, t, label] of rows) {
+    const v = wd[k] ?? "";
+    let inp = "";
+    if (t === "number") inp = `<input type="number" data-k="${k}" value="${v}">`;
+    else if (t === "bool") inp = `<input type="checkbox" data-k="${k}" ${v ? "checked" : ""}>`;
+    else if (t === "color") inp = colorField(k, v || "#ffffff", false);
+    else if (t === "coloropt") inp = colorField(k, v, true);
+    else if (t === "align") inp = `<select data-k="${k}">${["left","center","right"].map(o => `<option ${o === v ? "selected" : ""}>${o}</option>`).join("")}</select>`;
+    else if (t === "source") inp = `<select data-k="${k}"><option value="">(nenhuma)</option>${SOURCES.map(s => `<option value="${s.key}" ${s.key === v ? "selected" : ""}>${s.label}</option>`).join("")}</select>`;
+    else if (t === "orient") inp = `<select data-k="${k}">${[["auto","automática"],["horizontal","horizontal"],["vertical","vertical"]].map(([o, lbl]) => `<option value="${o}" ${o === v ? "selected" : ""}>${lbl}</option>`).join("")}</select>`;
+    else if (t === "whensrc") inp = `<select data-k="${k}" data-refill="1"><option value="">(sempre)</option>${SOURCES.map(s => `<option value="${s.key}" ${s.key === v ? "selected" : ""}>${s.label}</option>`).join("")}</select>`;
+    else if (t === "whenop") inp = `<select data-k="${k}" data-refill="1">${WHEN_OPS.map(([o, lbl]) => `<option value="${o}" ${o === (v || "has") ? "selected" : ""}>${lbl}</option>`).join("")}</select>`;
+    else if (t === "mfield") inp = `<select data-k="${k}">${MFIELDS.map(([o, lbl]) => `<option value="${o}" ${o === v ? "selected" : ""}>${lbl}</option>`).join("")}</select>`;
+    else if (t === "specstyle") inp = `<select data-k="${k}">${[["bars","barras"],["mirror","espelhado (do meio)"]].map(([o, lbl]) => `<option value="${o}" ${o === v ? "selected" : ""}>${lbl}</option>`).join("")}</select>`;
+    else if (t === "coverfit") inp = `<select data-k="${k}">${[["smart","automático (vídeo inteiro com fundo desfocado)"],["fill","preencher (corta as bordas)"],["contain","inteira (sem cortar)"],["blur","inteira com fundo desfocado"]].map(([o, lbl]) => `<option value="${o}" ${o === v ? "selected" : ""}>${lbl}</option>`).join("")}</select>`;
+    else if (t === "wfield") inp = `<select data-k="${k}">${WFIELDS.map(([o, lbl]) => `<option value="${o}" ${o === v ? "selected" : ""}>${lbl}</option>`).join("")}</select>`;
+    else if (t === "daysel") inp = `<select data-k="${k}" data-num="1">${[[0,"agora"],[1,"amanhã"],[2,"+2 dias"],[3,"+3 dias"],[4,"+4 dias"],[5,"+5 dias"],[6,"+6 dias"]].map(([o, lbl]) => `<option value="${o}" ${o === +v ? "selected" : ""}>${lbl}</option>`).join("")}</select>`;
+    else if (t === "iconstyle") inp = `<select data-k="${k}">${[["color","colorido"],["mono","monocromático"],["line","minimalista"],["line_color","minimalista colorido"],["lucide","Lucide"]].map(([o, lbl]) => `<option value="${o}" ${o === v ? "selected" : ""}>${lbl}</option>`).join("")}</select>`;
+    else if (t === "valign") inp = `<select data-k="${k}">${["top","middle","bottom"].map(o => `<option ${o === v ? "selected" : ""}>${o}</option>`).join("")}</select>`;
+    else if (t === "file") inp = `<span style="display:flex;gap:4px"><input type="text" data-k="${k}" value="${v}" list="gifs" style="flex:1"><button type="button" data-browse="${k}">Procurar…</button></span><datalist id="gifs">${GIFS.map(g => `<option value="${g}">`).join("")}</datalist>`;
+    else inp = `<input type="text" data-k="${k}" value="${String(v).replace(/"/g, "&quot;")}">`;
+    html += `<label>${label}</label>${inp}`;
+  }
+  html += `</div><div class="muted" style="margin-top:4px">${selectionContainer() ? "Posicionar na caixa pai" : "Posicionar na página"}${selSet.size > 1 ? " (o grupo todo)" : ""}</div>
+  <div class="row"><button data-pos="left" title="encostar na esquerda">◧ esq.</button><button data-pos="hcenter" title="centralizar na horizontal">◫ centro</button><button data-pos="right" title="encostar na direita">◨ dir.</button></div>
+  <div class="row"><button data-pos="top" title="encostar no topo">⬒ topo</button><button data-pos="vcenter" title="centralizar na vertical">⬚ meio</button><button data-pos="bottom" title="encostar embaixo">⬓ baixo</button></div>
+  <div class="row"><button id="bUp">▲ ordem</button><button id="bDown">▼ ordem</button><button id="bDup">Duplicar</button><button id="bDel" class="danger">Remover</button></div>`;
+  p.innerHTML = html;
+  p.querySelectorAll("[data-k]").forEach(el => {
+    const k = el.dataset.k;
+    const apply = final => {
+      if (el.type === "checkbox") wd[k] = el.checked;
+      else if (el.type === "number") {
+        const v = parseFloat(el.value);
+        if (isNaN(v)) { if (!final) return; }  // campo vazio no meio da digitacao: nao aplica nada
+        else wd[k] = v;
+      }
+      else wd[k] = el.dataset.num ? +el.value : el.value;
+      clampWidget(wd); propagate(k);
+      if (final && ["x","y","w","h","font","thickness","radius","seconds","margin"].includes(k)) el.value = wd[k];  // so reescreve ao sair/Enter
+      drawStage(); drawList(); gifNote(wd); schedulePreview();
+      if (final && el.dataset.refill) { if (k === "when_source" && wd.when_source && !wd.when_op) wd.when_op = "has"; fillProps(); }  // mostra/esconde os campos da condicao
+    };
+    el.oninput = () => apply(false);
+    el.onchange = () => apply(true);
+  });
+  const wn = $("wname");
+  if (wn) {
+    wn.oninput = () => { const v = wn.value.trim(); if (v) wd.name = v; else delete wd.name; drawList(); drawStage(); };
+    wn.onchange = () => schedulePreview();
+  }
+  p.querySelectorAll("[data-browse]").forEach(el => el.onclick = () => openBrowser(wd, el.dataset.browse, p.querySelector(`[data-k=${el.dataset.browse}]`)));
+  p.querySelectorAll("[data-clear]").forEach(el => el.onchange = () => {
+    const k = el.dataset.clear, col = p.querySelector(`input[type=color][data-k="${k}"]`), hex = p.querySelector(`[data-hex="${k}"]`);
+    col.disabled = el.checked; wd[k] = el.checked ? "" : col.value; hex.value = wd[k].replace("#", ""); propagate(k);
+    renderPalette(); schedulePreview();
+  });
+  bindColorFields(p, wd);
+  p.querySelectorAll("[data-pos]").forEach(el => el.onclick = () => positionOnScreen(el.dataset.pos));
+  $("bUp").onclick = () => moveWidget(-1); $("bDown").onclick = () => moveWidget(1);
+  $("bDup").onclick = () => {
+    const idx = [...selSet].sort((a, b) => a - b), copies = idx.map((j, k) => { const c = JSON.parse(JSON.stringify(lay.widgets[j])); c.id = c.type + Date.now() + k; c.x += 10; c.y += 10; clampWidget(c); return c; });
+    const base = lay.widgets.length; lay.widgets.push(...copies);
+    selSet = new Set(copies.map((_, k) => base + k)); sel = base + copies.length - 1; drawList(); drawStage(); fillProps(); schedulePreview();
+  };
+  $("bDel").onclick = removeWidget;
+  gifNote(wd);
+}
+function gifNote(wd) {
+  const n = $("gifnote");
+  if (wd.type !== "gif") { n.textContent = ""; return; }
+  n.textContent = `Limite do GIF: ${LIMITS.gif_max_w}x${LIMITS.gif_max_h}, área ${LIMITS.gif_max_area} px. Com ${wd.w}x${wd.h} ≈ ${gifFps(wd.w, wd.h).toFixed(1)} fps no pior caso (display aceita só 250 KB/s).`;
+}
+const CHILD_PAD = 8;  // margem interna ao encostar um filho na borda da caixa pai
+function parentBoxOf(x0, y0, x1, y1, exclude) {
+  // menor caixa (type box) que contem mais da metade do retangulo e nao esta sendo movida
+  let best = null;
+  const selArea = (x1 - x0) * (y1 - y0);
+  lay.widgets.forEach((w, j) => {
+    if (w.type !== "box" || exclude.has(j) || w.visible === false) return;
+    if (w.w * w.h <= selArea) return;  // caixa menor que o que esta sendo posicionado nao e pai
+    if (insideFrac(x0, y0, x1, y1, w) > 0.5 && (!best || w.w * w.h < best.w * best.h)) best = w;
+  });
+  return best;
+}
+function selectionContainer() {
+  // caixa pai da selecao (se todos estao dentro da mesma caixa) ou null = pagina
+  const idx = withContents([...selSet], false), ws = idx.map(i => lay.widgets[i]); if (!ws.length) return null;
+  return parentBoxOf(Math.min(...ws.map(w => w.x)), Math.min(...ws.map(w => w.y)), Math.max(...ws.map(w => w.x + w.w)), Math.max(...ws.map(w => w.y + w.h)), new Set(idx));
+}
+function propagate(k) {
+  // com varios selecionados, a propriedade mudada no principal vai pra todos que tem essa propriedade
+  if (selSet.size < 2 || sel < 0 || ["x", "y", "w", "h", "id", "type"].includes(k)) return;
+  const v = lay.widgets[sel][k];
+  for (const j of selSet) {
+    if (j === sel || !(k in lay.widgets[j])) continue;
+    lay.widgets[j][k] = v; clampWidget(lay.widgets[j]);
+  }
+}
+function positionOnScreen(how) {
+  // filho de uma caixa: posiciona dentro da caixa (com margem); senao, na pagina
+  const idx = withContents([...selSet], false), ws = idx.map(i => lay.widgets[i]); if (!ws.length) return;
+  const x0 = Math.min(...ws.map(w => w.x)), y0 = Math.min(...ws.map(w => w.y));
+  const x1 = Math.max(...ws.map(w => w.x + w.w)), y1 = Math.max(...ws.map(w => w.y + w.h));
+  const bw = x1 - x0, bh = y1 - y0;
+  const par = parentBoxOf(x0, y0, x1, y1, new Set(idx));
+  const pad = par ? Math.max(0, +(par.margin ?? CHILD_PAD)) : 0;  // margem interna da caixa pai
+  const cx0 = par ? par.x : 0, cy0 = par ? par.y : 0, cw = par ? par.w : W(), ch = par ? par.h : H();
+  let dx = 0, dy = 0;
+  if (how === "left") dx = cx0 + pad - x0; else if (how === "hcenter") dx = cx0 + Math.round((cw - bw) / 2) - x0; else if (how === "right") dx = cx0 + cw - pad - bw - x0;
+  else if (how === "top") dy = cy0 + pad - y0; else if (how === "vcenter") dy = cy0 + Math.round((ch - bh) / 2) - y0; else if (how === "bottom") dy = cy0 + ch - pad - bh - y0;
+  ws.forEach(w => { w.x += dx; w.y += dy; clampWidget(w); });
+  drawStage(); fillProps(); schedulePreview();
+}
+function moveWidget(d) { const j = sel + d; if (j < 0 || j >= lay.widgets.length) return; [lay.widgets[sel], lay.widgets[j]] = [lay.widgets[j], lay.widgets[sel]]; select(j); schedulePreview(); }
+function removeWidget() { if (!selSet.size) return; [...selSet].sort((a, b) => b - a).forEach(j => lay.widgets.splice(j, 1)); select(-1); schedulePreview(); }
+function addWidget(type, extra) {
+  const wd = Object.assign({type, id: type + Date.now(), x: 10, y: 10, visible: true}, LIMITS.types[type], extra || {});
+  if ("icon_style" in wd) {  // clima novo nasce com o mesmo estilo de icone que o layout ja usa
+    const same = lay.widgets.find(w => WEATHER_TYPES.includes(w.type) && w.icon_style);
+    if (same) wd.icon_style = same.icon_style;
+  }
+  if (type === "gif" && GIFS.length) wd.file = GIFS[0];
+  clampWidget(wd); lay.widgets.push(wd); select(lay.widgets.length - 1); schedulePreview();
+}
+
+// ---------- alertas de temperatura (configuracao global, layouts/settings.json) ----------
+async function openAlerts() {
+  const cfg = await api("settings"), a = cfg.alerts;
+  const names = {"cpu.temp": "CPU", "gpu.temp": "GPU núcleo", "gpu.hotspot": "GPU hot spot", "gpu.memtemp": "GPU memória"};
+  const ov = document.createElement("div");
+  ov.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;z-index:50";
+  ov.innerHTML = `<div style="background:var(--panel);border:1px solid var(--line);border-radius:8px;width:440px;padding:16px">
+    <h3 style="margin-top:0">Alertas de temperatura</h3>
+    <div class="muted" style="margin-bottom:10px">Vale pra todos os layouts. Widgets com essas fontes mudam de cor; a tarja pisca no topo da USB Screen no nível crítico.</div>
+    <label style="display:block;margin:6px 0"><input type="checkbox" id="alEn" ${a.enabled ? "checked" : ""}> Alertas ligados</label>
+    <label style="display:block;margin:6px 0"><input type="checkbox" id="alBn" ${a.banner ? "checked" : ""}> Tarja piscando no nível crítico</label>
+    <label style="display:block;margin:6px 0 12px"><input type="checkbox" id="alRot" ${a.rotate !== false ? "checked" : ""}> Vários sensores: alternar um por vez (1/X)</label>
+    <div class="prop" style="grid-template-columns:1fr 80px 80px">
+      <label></label><label style="color:${a.warn_color}">Atenção °C</label><label style="color:${a.crit_color}">Crítico °C</label>
+      ${Object.entries(a.thresholds).map(([k, [w, c]]) => `<label>${names[k] || k}</label><input type="number" data-w="${k}" value="${w}"><input type="number" data-c="${k}" value="${c}">`).join("")}
+    </div>
+    <div class="row" style="justify-content:flex-end;margin-top:12px"><button id="alCancel">Cancelar</button><button id="alSave" class="primary">Salvar</button></div></div>`;
+  document.body.appendChild(ov);
+  const close = () => ov.remove();
+  ov.querySelector("#alCancel").onclick = close; ov.onclick = e => { if (e.target === ov) close(); };
+  ov.querySelector("#alSave").onclick = async () => {
+    a.enabled = ov.querySelector("#alEn").checked; a.banner = ov.querySelector("#alBn").checked; a.rotate = ov.querySelector("#alRot").checked;
+    for (const k of Object.keys(a.thresholds)) {
+      const w = parseFloat(ov.querySelector(`[data-w="${k}"]`).value), c = parseFloat(ov.querySelector(`[data-c="${k}"]`).value);
+      if (!isNaN(w) && !isNaN(c)) a.thresholds[k] = [Math.min(w, c), Math.max(w, c)];
+    }
+    await fetch("/api/settings", {method: "POST", body: JSON.stringify({alerts: a})});
+    close(); status("alertas salvos (valem pra todos os layouts)"); refreshPreview();
+  };
+}
+$("btnAlerts").onclick = openAlerts;
+
+// ---- Apoiar (doacao voluntaria): o botao so aparece se o servidor tiver (versao publica) ----
+let SUPPORT = null;
+async function loadSupport() {
+  try { const r = await fetch("/api/support"); if (r.ok) SUPPORT = await r.json(); } catch (e) {}
+  $("btnSupport").style.display = SUPPORT ? "" : "none";
+  if (SUPPORT && location.hash === "#support") openSupport();
+}
+function openSupport() {
+  if (!SUPPORT || $("supVeil")) return;
+  const pt = !window.I18N || window.I18N.lang === "pt";  // Pix so faz sentido pra quem usa o app em portugues
+  const ov = document.createElement("div"); ov.id = "supVeil";
+  ov.innerHTML = `<div id="supBox">
+    <h2>☕ Apoiar o USB Screen</h2>
+    <p class="lead">O app é grátis e continua grátis. Se ele te ajuda, um café ajuda a manter o projeto vivo.</p>
+    <div class="opt"><h3>Ko-fi <span class="small">· cartão ou PayPal, de qualquer país</span></h3>
+      <button class="kofi" id="supKofi">☕ Abrir a página no Ko-fi</button> <span class="small">abre no navegador</span></div>
+    ${pt ? `<div class="opt"><h3>Pix</h3>
+      <div class="pixrow"><div class="qr">${SUPPORT.pix_qr}</div><div style="flex:1;min-width:0">
+        <div class="small">Chave aleatória</div>
+        <div class="keybox"><code>${esc(SUPPORT.pix_key)}</code><button data-copy="${esc(SUPPORT.pix_key)}">Copiar</button></div>
+        <div class="small">Pix copia e cola</div>
+        <div class="keybox"><code>${esc(SUPPORT.pix_code)}</code><button data-copy="${esc(SUPPORT.pix_code)}">Copiar</button></div>
+        <div class="small">Leia o QR com o app do seu banco. Você escolhe o valor.</div>
+      </div></div></div>` : ""}
+    <div class="foot"><button id="supClose">Fechar</button></div></div>`;
+  document.body.appendChild(ov);
+  const close = () => ov.remove();
+  ov.onclick = e => { if (e.target === ov) close(); };
+  $("supClose").onclick = close;
+  $("supKofi").onclick = () => fetch("/api/openkofi", {method: "POST"});
+  ov.querySelectorAll("[data-copy]").forEach(b => b.onclick = async () => {
+    try { await navigator.clipboard.writeText(b.dataset.copy); } catch (e) {}
+    const t = b.textContent; b.textContent = "✓"; setTimeout(() => b.textContent = t, 1000);
+  });
+}
+$("btnSupport").onclick = openSupport;
+loadSupport();
+
+// ---- Sobre: versao, licencas e aviso de versao nova ----
+let ABOUT = null, UPDATE = null;
+async function loadAbout() {
+  try { ABOUT = await (await fetch("/api/about")).json(); } catch (e) { return; }
+  if (location.hash === "#about") openAbout();
+  if (ABOUT.update_check) {
+    try { UPDATE = await (await fetch("/api/about/update")).json(); } catch (e) {}
+    if (UPDATE && UPDATE.newer) { $("btnAbout").classList.add("upd"); $("btnAbout").title = "Versão " + UPDATE.latest + " disponível"; }
+    showUpd();  // janela Sobre ja aberta (ex.: #about): troca o "Verificando..."
+  }
+}
+function showUpd() {
+  const box = $("abUpd"); if (!box) return;
+  box.innerHTML = updLine();
+  const d = $("abDownload"); if (d) d.onclick = () => fetch("/api/openrepo", {method: "POST", body: JSON.stringify({release: true})});
+}
+function updLine() {
+  if (!UPDATE) return `<span class="small">Verificando…</span>`;
+  if (UPDATE.newer) return `<span class="updnew">Versão ${esc(UPDATE.latest)} disponível</span> <button id="abDownload" class="primary">⬇ Baixar</button>`;
+  if (UPDATE.error) return `<span class="small">Não deu pra verificar agora (sem internet?)</span>`;
+  return `<span class="updok">✓ Você está na versão mais recente</span>`;
+}
+function openAbout() {
+  if (!ABOUT || $("supVeil")) return;
+  const ov = document.createElement("div"); ov.id = "supVeil";
+  ov.innerHTML = `<div id="supBox">
+    <h2>USB Screen <span class="ver">versão ${esc(ABOUT.version)}</span></h2>
+    <p class="lead">${esc(ABOUT.copyright)}</p>
+    <div class="opt"><h3>Licença</h3>
+      <div class="small" style="font-size:13px;color:var(--txt)">Software livre e de código aberto, sob a licença GNU GPL versão 3 (ou posterior): você pode usar, estudar, modificar e redistribuir, desde que as cópias e versões modificadas sigam a mesma licença. É fornecido sem nenhuma garantia.</div>
+      <div class="row2"><button data-txt="license">Ver licença (GPL-3.0)</button><button data-txt="notices">Componentes de terceiros</button>
+        ${ABOUT.repo ? `<button id="abRepo">Código-fonte no GitHub</button>` : ""}</div>
+      <pre class="lic" id="abText" style="display:none"></pre></div>
+    ${ABOUT.update_check ? `<div class="opt"><h3>Atualizações</h3><div id="abUpd" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">${updLine()}</div>
+      <div class="row2"><button id="abCheck">Verificar agora</button></div></div>` : ""}
+    <div class="small">"Turing" e outros nomes de produtos são marcas dos seus donos; este projeto não tem ligação com nenhum fabricante de tela.</div>
+    <div class="foot" style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px">
+      ${ABOUT.support ? `<button id="abSupport" style="background:#3a2a18;border-color:#7a5520;color:#ffd9a0">☕ Apoiar</button>` : ""}<button id="supClose">Fechar</button></div></div>`;
+  document.body.appendChild(ov);
+  const close = () => ov.remove();
+  ov.onclick = e => { if (e.target === ov) close(); };
+  $("supClose").onclick = close;
+  let shown = "";
+  ov.querySelectorAll("[data-txt]").forEach(b => b.onclick = async () => {
+    const box = $("abText");
+    if (shown === b.dataset.txt) { box.style.display = "none"; shown = ""; return; }
+    box.textContent = "…"; box.style.display = ""; shown = b.dataset.txt;
+    try { const r = await fetch("/api/about/" + b.dataset.txt); box.textContent = await r.text(); } catch (e) { box.textContent = "erro"; }
+    box.scrollTop = 0;
+  });
+  showUpd();
+  if ($("abRepo")) $("abRepo").onclick = () => fetch("/api/openrepo", {method: "POST", body: "{}"});
+  if ($("abCheck")) $("abCheck").onclick = async () => {
+    $("abUpd").innerHTML = `<span class="small">Verificando…</span>`;
+    try { UPDATE = await (await fetch("/api/about/update?force=1")).json(); } catch (e) { UPDATE = {error: "erro"}; }
+    showUpd();
+    $("btnAbout").classList.toggle("upd", !!(UPDATE && UPDATE.newer));
+  };
+  if ($("abSupport")) $("abSupport").onclick = () => { close(); openSupport(); };
+}
+$("btnAbout").onclick = openAbout;
+loadAbout();
+
+// ---------- clima: escolher a cidade (Open-Meteo) ----------
+async function openWeather() {
+  const ov = document.createElement("div");
+  ov.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;z-index:50";
+  document.body.appendChild(ov);
+  const close = () => ov.remove();
+  ov.onclick = e => { if (e.target === ov) close(); };
+  async function draw(results) {
+    const w = await api("weather");
+    const c = w.config || {}, d = w.data;
+    const where = c.name ? [c.name, c.admin, c.country].filter(Boolean).join(", ") : "";
+    ov.innerHTML = `<div style="background:var(--panel);border:1px solid var(--line);border-radius:10px;width:min(520px,92vw);padding:16px">
+      <div style="display:flex;align-items:center;gap:10px"><h3 style="margin:0;flex:1">☀ Clima</h3><button id="wClose">Fechar</button></div>
+      <div class="muted" style="margin:8px 0 12px">Vale pra todos os layouts. Use os widgets "Clima agora" e "Previsão", ou as fontes de dado de clima. Dados da Open-Meteo, atualizados a cada 15 min.</div>
+      <div style="margin-bottom:12px">${where
+        ? `<div><span class="muted">Cidade:</span> <b>${where}</b></div>
+           <div style="margin-top:4px">${d ? `<b>${Math.round(d.current.temp)}°</b> · <span>${w.cond || ""}</span>` : `<span class="muted">buscando o clima…</span>`}</div>`
+        : `<div class="muted">Nenhuma cidade escolhida.</div>`}</div>
+      <div style="display:flex;gap:6px"><input id="wQ" type="text" placeholder="Digite a cidade" style="flex:1"><button id="wGo" class="primary">Buscar</button></div>
+      <div id="wRes" class="list" style="margin-top:8px;max-height:260px;overflow:auto">${(results || []).map((r, i) =>
+        `<div data-i="${i}"><span>${r.name}</span><span class="t">${[r.admin, r.country].filter(Boolean).join(", ")}</span></div>`).join("")}</div>
+      ${where ? `<div class="row" style="margin-top:10px;justify-content:flex-end"><button id="wDel" class="danger">Remover cidade</button></div>` : ""}
+    </div>`;
+    ov.querySelector("#wClose").onclick = close;
+    const q = ov.querySelector("#wQ"), go = async () => {
+      const t = q.value.trim(); if (t.length < 2) return;
+      const r = await fetch("/api/weather/search?q=" + encodeURIComponent(t)); const j = await r.json();
+      if (!r.ok) { alert(j.error); return; }
+      if (!j.length) { status("nenhuma cidade encontrada"); }
+      draw(j);
+    };
+    ov.querySelector("#wGo").onclick = go; q.onkeydown = e => { if (e.key === "Enter") go(); };
+    ov.querySelectorAll("#wRes [data-i]").forEach(el => el.onclick = async () => {
+      const r = results[+el.dataset.i];
+      await fetch("/api/settings", {method: "POST", body: JSON.stringify({weather: r})});
+      status("cidade do clima: " + r.name); draw();
+      setTimeout(() => { if (document.body.contains(ov)) draw(); }, 3500);  // mostra o clima quando chegar
+      refreshPreview();
+    });
+    const del = ov.querySelector("#wDel"); if (del) del.onclick = async () => { await fetch("/api/settings", {method: "POST", body: JSON.stringify({weather: {}})}); draw(); refreshPreview(); };
+    if (!results) q.focus();
+  }
+  draw();
+}
+$("btnWeather").onclick = openWeather;
+
+// ---------- gerenciador de layouts ----------
+let mgTab = "normal", mgFixedOpen = false;
+try { mgTab = localStorage.getItem("usbmon_mgtab") || "normal"; } catch (e) {}
+async function openManager() {
+  const ov = document.createElement("div");
+  ov.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;z-index:50";
+  document.body.appendChild(ov);
+  const close = () => { ov.remove(); if (view === "home") renderHome(); };
+  ov.onclick = e => { if (e.target === ov) close(); };
+  const post = async (url, body) => { const r = await fetch(url, {method: "POST", body: JSON.stringify(body || {})}); const j = await r.json(); if (!r.ok) { alert(j.error || "erro"); return null; } return j; };
+  async function draw(toTop) {
+    const old = ov.querySelector("#mgScroll"), keep = old && !toTop ? old.scrollTop : 0;  // mantem a rolagem ao redesenhar
+    const info = await api("layoutinfo");
+    const t = Date.now();
+    const normal = info.layouts.filter(l => !l.category), games = info.layouts.filter(l => l.category === "game"),
+          musics = info.layouts.filter(l => l.category === "music");
+    const SEL = {game: info.game_layout, music: info.music_layout};
+    const sel = l => l.name === (l.category ? SEL[l.category] : info.active);
+    const BADGES = [[info.active, "● na tela"], [info.game_layout, "🎮 ao jogar"], [info.music_layout, "🎵 ao ouvir música"],
+    ];
+    const badges = l => BADGES.filter(([n]) => n && n === l.name).map(([, txt]) => ` <span style="color:var(--selc);font-size:11px">${txt}</span>`).join("");
+    const card = l => `<div style="background:#16161d;border:${sel(l) ? "2px solid var(--selc)" : "1px solid var(--line)"};border-radius:8px;padding:10px">
+        <img src="/api/preview/${encodeURIComponent(l.name)}?t=${t}" style="width:100%;aspect-ratio:2/3;object-fit:contain;background:#000;border-radius:4px;image-rendering:pixelated">
+        <div style="margin:8px 0 2px;font-weight:600;word-break:break-all">${l.name}${badges(l)}${l.name === name ? ` <span class="muted" style="font-size:11px">(editando)</span>` : ""}</div>
+        <div style="margin:2px 0 4px">${themedTag(l)}</div>
+        <div class="muted" style="font-size:11px">${l.widgets ?? "?"} widgets · ${new Date(l.mtime * 1000).toLocaleString()}</div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;margin-top:8px">
+          <button data-a="edit" data-n="${l.name}">Editar</button><button data-a="apply" data-n="${l.name}" ${l.category ? `title="Layout de modo: mostra na tela por alguns segundos pra conferir e volta sozinho (o padrão não muda)"` : ""}>${l.category ? "Ver na tela (20 s)" : "Aplicar na tela"}</button>
+          <button data-a="ren" data-n="${l.name}">Renomear</button><button data-a="dup" data-n="${l.name}">Duplicar</button>
+          <button data-a="show" data-n="${l.name}">Mostrar na pasta</button><button data-a="exp" data-n="${l.name}" title="Gera um arquivo .usbscreen com o layout e os GIFs/imagens dele">Exportar</button>
+          <button data-a="del" data-n="${l.name}" class="danger" style="grid-column:1/3" ${info.layouts.length < 2 ? "disabled" : ""}>Excluir</button>
+          ${l.category === "game" ? (l.name === info.game_layout
+              ? `<button disabled style="grid-column:1/3;color:var(--selc);font-weight:600">✓ Usando ao jogar</button>`
+              : `<button data-a="usegame" data-n="${l.name}" class="primary" style="grid-column:1/3">🎮 Usar ao jogar</button>`) : ""}
+          ${l.category === "music" ? (l.name === info.music_layout
+              ? `<button disabled style="grid-column:1/3;color:var(--selc);font-weight:600">✓ Usando ao ouvir música</button>`
+              : `<button data-a="usemusic" data-n="${l.name}" class="primary" style="grid-column:1/3">🎵 Usar ao ouvir música</button>`) : ""}
+          ${l.category ? `<button data-a="cat" data-n="${l.name}" data-c="" style="grid-column:1/3">Mover pra Padrão</button>`
+              : `<button data-a="cat" data-n="${l.name}" data-c="game">🎮 Mover pra jogo</button><button data-a="cat" data-n="${l.name}" data-c="music">🎵 Mover pra música</button>
+              `}
+        </div></div>`;
+    const GRID = "display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:14px";
+    // layouts de cores fixas (colecao) ficam num grupo recolhido, depois dos que seguem o tema
+    const fixedGroup = list => { const fx = list.filter(l => !l.themed); return fx.length ? `<details class="mgfixed" ${mgFixedOpen ? "open" : ""} style="margin-top:16px"><summary style="cursor:pointer;font-weight:600">🔒 Cores fixas (coleção) <span class="muted" style="font-weight:400">${fx.length} layouts, não mudam com o tema</span></summary><div style="${GRID};margin-top:10px">${fx.map(card).join("")}</div></details>` : ""; };
+    const grid = list => list.length ? `<div style="${GRID}">${list.filter(l => l.themed).map(card).join("")}</div>${fixedGroup(list)}` : "";
+    ov.innerHTML = `<div style="background:var(--panel);border:1px solid var(--line);border-radius:10px;width:min(980px,94vw);max-height:88vh;display:flex;flex-direction:column">
+      <div style="padding:14px 16px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:10px"><h3 style="margin:0;flex:1">Layouts</h3><button id="mgImport" title="Abrir um arquivo .usbscreen exportado (layout + GIFs/imagens)">Importar…</button><input id="mgFile" type="file" accept=".usbscreen" hidden><button id="mgClose">Fechar</button></div>
+      <div class="mgtabs">
+        <button data-tab="normal" class="${mgTab === "normal" ? "on" : ""}"><b>Padrão</b><small>na tela: ${info.active}</small></button>
+        <button data-tab="game" class="${mgTab === "game" ? "on" : ""}"><b>🎮 Jogo</b><small>${info.game_layout ? "ao jogar: " + info.game_layout : "sem layout de jogo"}</small></button>
+        <button data-tab="music" class="${mgTab === "music" ? "on" : ""}"><b>🎵 Música</b><small>${info.music_layout ? "ao ouvir: " + info.music_layout : "sem layout de música"}</small></button>
+      </div>
+      <div id="mgScroll" style="overflow:auto;padding:12px 16px">
+        ${mgTab === "normal" ? (grid(normal) || `<div class="muted">Nenhum layout padrão.</div>`) :
+          mgTab === "music" ? `
+          <div class="muted" style="font-size:12px;margin:0 0 8px">Troca sozinho quando uma música ou vídeo começa a tocar no Windows e volta uns segundos depois de pausar. Jogando, o layout de jogo tem prioridade.</div>
+          <label style="display:flex;gap:8px;align-items:center;margin:0 0 12px;font-size:13px;cursor:pointer"><input type="checkbox" id="mgNeedArtist" ${info.music_need_artist ? "checked" : ""}> Só entrar quando tiver artista (ou o canal, no YouTube)</label>
+          <div class="muted" style="font-size:12px;margin:-6px 0 12px 24px">Áudio sem artista (ex.: Instagram no navegador) continua só no card do layout padrão.</div>
+          <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:14px">
+            <div data-a="nomusic" style="cursor:pointer;background:#16161d;border:2px solid ${info.music_layout ? "var(--line)" : "var(--selc)"};border-radius:8px;padding:10px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;min-height:240px;text-align:center">
+              <div style="font-size:44px">🚫</div><div style="font-weight:600">Sem layout de música</div>
+              <div class="muted" style="font-size:12px">A USB Screen fica no layout padrão quando algo toca (o card de música dele continua funcionando).</div>
+              ${info.music_layout ? "" : `<div style="color:var(--selc);font-weight:600">✓ selecionado</div>`}
+            </div>
+            ${musics.filter(l => l.themed).map(card).join("")}
+          </div>${fixedGroup(musics)}
+          ${musics.length ? "" : `<div class="muted" style="margin-top:10px">Nenhum layout de música ainda. Na aba Padrão, use "Mover pra música".</div>`}` : `
+          <div class="muted" style="font-size:12px;margin:0 0 10px">Troca sozinho quando um jogo é detectado (FPS do RTSS) e volta ao fechar.</div>
+          <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:14px">
+            <div data-a="nogame" style="cursor:pointer;background:#16161d;border:2px solid ${info.game_layout ? "var(--line)" : "var(--selc)"};border-radius:8px;padding:10px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;min-height:240px;text-align:center">
+              <div style="font-size:44px">🚫</div><div style="font-weight:600">Sem layout de jogo</div>
+              <div class="muted" style="font-size:12px">A USB Screen fica sempre no layout padrão, mesmo jogando.</div>
+              ${info.game_layout ? "" : `<div style="color:var(--selc);font-weight:600">✓ selecionado</div>`}
+            </div>
+            ${games.filter(l => l.themed).map(card).join("")}
+          </div>${fixedGroup(games)}
+          ${games.length ? "" : `<div class="muted" style="margin-top:10px">Nenhum layout de jogo ainda. Na aba Padrão, use "Mover pra jogo".</div>`}`}
+      </div>
+      <div style="padding:10px 16px;border-top:1px solid var(--line);display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+        <span class="muted">Pasta dos layouts:</span><code style="font-family:Consolas,monospace;user-select:all">${info.folder}</code>
+        <button id="mgCopy" title="copiar o caminho" style="width:30px;height:28px;padding:0">⧉</button><button id="mgOpen">Abrir pasta</button>
+        <span class="muted" style="font-size:11px">Paletas e alertas ficam em <code style="user-select:all">${info.config}</code></span>
+      </div></div>`;
+    const sc = ov.querySelector("#mgScroll");
+    if (sc && keep) { sc.scrollTop = keep; sc.querySelectorAll("img").forEach(im => im.addEventListener("load", () => { if (sc.scrollTop < keep) sc.scrollTop = keep; }, {once: true})); }
+    ov.querySelector("#mgClose").onclick = close;
+    ov.querySelectorAll("details.mgfixed").forEach(d => d.ontoggle = () => { mgFixedOpen = d.open; });
+    const fi = ov.querySelector("#mgFile");
+    ov.querySelector("#mgImport").onclick = () => fi.click();
+    fi.onchange = async () => {
+      const f = fi.files[0]; if (!f) return;
+      const r = await fetch("/api/import?filename=" + encodeURIComponent(f.name), {method: "POST", body: await f.arrayBuffer()});
+      const j = await r.json(); if (!r.ok) { alert(j.error || "erro"); return; }
+      await loadList(name); status("layout importado: " + j.imported); draw();
+    };
+    ov.querySelector("#mgOpen").onclick = () => post("/api/openfolder");
+    ov.querySelectorAll("[data-tab]").forEach(b => b.onclick = () => { mgTab = b.dataset.tab; try { localStorage.setItem("usbmon_mgtab", mgTab); } catch (x) {} draw(true); });
+    const ng = ov.querySelector("[data-a=nogame]"); if (ng) ng.onclick = async () => { await post("/api/settings", {game: {layout: ""}}); draw(); };
+    const nm = ov.querySelector("[data-a=nomusic]"); if (nm) nm.onclick = async () => { await post("/api/settings", {music: {layout: ""}}); draw(); };
+    const na = ov.querySelector("#mgNeedArtist"); if (na) na.onchange = async () => { await post("/api/settings", {music: {need_artist: na.checked}}); draw(); };
+    ov.querySelector("#mgCopy").onclick = async e => { try { await navigator.clipboard.writeText(info.folder); } catch (x) {} e.target.textContent = "✓"; setTimeout(() => e.target.textContent = "⧉", 900); };
+    ov.querySelectorAll("button[data-a]").forEach(b => b.onclick = async () => {
+      const n = b.dataset.n, a = b.dataset.a;
+      if (a === "edit") { ov.remove(); await editLayout(n); }
+      else if (a === "apply") { const r = await fetch("/api/apply/" + encodeURIComponent(n), {method: "POST"}); const j = await r.json(); if (!r.ok) { alert(j.error); return; } ov.remove(); await editLayout(n); status(j.preview ? previewMsg(j) : "'" + n + "' aplicado na tela e aberto pra edição"); }
+      else if (a === "show") post("/api/openfolder", {name: n});
+      else if (a === "exp") { const r = await post("/api/export/" + encodeURIComponent(n)); if (r) status("exportado: " + r.file); }
+      else if (a === "usegame") { await post("/api/settings", {game: {layout: n}}); draw(); }
+      else if (a === "usemusic") { await post("/api/settings", {music: {layout: n}}); draw(); }
+      else if (a === "cat") { if (await post("/api/category/" + encodeURIComponent(n), {category: b.dataset.c})) { await loadList(name); draw(); } }
+      else if (a === "ren") {
+        const nv = prompt("Novo nome pra '" + n + "':", n); if (!nv || nv === n) return;
+        const r = await post("/api/rename/" + encodeURIComponent(n), {new: nv}); if (!r) return;
+        if (n === name) name = r.renamed;
+        await loadList(name); draw();
+      }
+      else if (a === "dup") {
+        const nv = prompt("Nome da cópia:", n + "-copy"); if (!nv) return;
+        if (await post("/api/duplicate/" + encodeURIComponent(n), {new: nv})) { await loadList(name); draw(); }
+      }
+      else if (a === "del") {
+        if (!confirm("Excluir o layout '" + n + "'? Não dá pra desfazer.")) return;
+        const r = await post("/api/delete/" + encodeURIComponent(n)); if (!r) return;
+        if (n === name) { await loadList(r.active); await loadLayout(r.active); } else await loadList(name);
+        draw();
+      }
+    });
+  }
+  draw();
+}
+$("btnManage").onclick = openManager;
+
+// ---------- seletor de cor proprio (maior que o nativo do Edge) ----------
+function hsv2hex(h, s, v) {
+  const f = n => { const k = (n + h / 60) % 6; return v - v * s * Math.max(0, Math.min(k, 4 - k, 1)); };
+  return "#" + [f(5), f(3), f(1)].map(x => Math.round(x * 255).toString(16).padStart(2, "0")).join("");
+}
+function hex2hsv(hex) {
+  const r = parseInt(hex.slice(1, 3), 16) / 255, g = parseInt(hex.slice(3, 5), 16) / 255, b = parseInt(hex.slice(5, 7), 16) / 255;
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
+  let h = 0;
+  if (d) h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return [(h * 60 + 360) % 360, mx ? d / mx : 0, mx];
+}
+let cpState = null;
+function closePicker(apply) {
+  if (!cpState) return;
+  const {input, old} = cpState;
+  if (!apply) { input.value = old; input.dispatchEvent(new Event("input", {bubbles: true})); }
+  else input.dispatchEvent(new Event("change", {bubbles: true}));
+  document.getElementById("cp").remove(); cpState = null;
+}
+function openPicker(input) {
+  closePicker(true);
+  const old = (input.value || "#000000").toLowerCase();
+  let [h, s, v] = hex2hsv(old);
+  const el = document.createElement("div"); el.id = "cp";
+  const pal = [...new Set([...usedColors(), ...PAL.recent, ...Object.values(PAL.saved).flat()])].slice(0, 40);
+  el.innerHTML = `<div class="sv"><div class="w"></div><div class="b"></div><div class="knob"></div></div>
+    <div class="hue"><div class="knob"></div></div>
+    <div class="row2"><div class="cmp" title="esquerda: nova | direita: original (clique pra voltar)"><span class="new"></span><span class="old" style="background:${old}"></span></div>
+      <span style="color:var(--dim);font-family:Consolas,monospace">#</span><input type="text" class="cphex" spellcheck="false" style="width:72px;font-family:Consolas,monospace">
+      <span style="flex:1"></span><button class="cpcancel">Cancelar</button><button class="cpok primary">OK</button></div>
+    ${pal.length ? `<div class="sws">${pal.map(c => `<span data-c="${c}" title="${c.slice(1)}" style="background:${c}"></span>`).join("")}</div>` : ""}`;
+  document.body.appendChild(el);
+  cpState = {input, old};
+  // posiciona perto do campo, sem sair da tela
+  const r = input.getBoundingClientRect(), W2 = el.offsetWidth, H2 = el.offsetHeight;
+  el.style.left = Math.max(8, Math.min(window.innerWidth - W2 - 8, r.left - W2 + r.width)) + "px";
+  el.style.top = (r.bottom + 6 + H2 < window.innerHeight ? r.bottom + 6 : Math.max(8, r.top - H2 - 6)) + "px";
+  const sv = el.querySelector(".sv"), hue = el.querySelector(".hue"), hexIn = el.querySelector(".cphex");
+  const paint = (fromHex) => {
+    const c = hsv2hex(h, s, v);
+    sv.style.background = hsv2hex(h, 1, 1);
+    sv.querySelector(".knob").style.left = (s * 100) + "%"; sv.querySelector(".knob").style.top = ((1 - v) * 100) + "%";
+    hue.querySelector(".knob").style.left = (h / 360 * 100) + "%";
+    el.querySelector(".new").style.background = c;
+    if (!fromHex) hexIn.value = c.slice(1);
+    if (input.value !== c) { input.value = c; input.dispatchEvent(new Event("input", {bubbles: true})); }
+  };
+  const drag = (area, fn) => area.addEventListener("pointerdown", e => {
+    e.preventDefault(); area.setPointerCapture(e.pointerId);
+    const go = ev => { const b = area.getBoundingClientRect(); fn(Math.max(0, Math.min(1, (ev.clientX - b.left) / b.width)), Math.max(0, Math.min(1, (ev.clientY - b.top) / b.height))); paint(); };
+    go(e); area.onpointermove = go; area.onpointerup = () => { area.onpointermove = null; };
+  });
+  drag(sv, (x, y) => { s = x; v = 1 - y; });
+  drag(hue, x => { h = Math.min(359.9, x * 360); });
+  hexIn.addEventListener("input", () => {
+    const clean = hexIn.value.replace(/[^0-9a-f]/gi, "").slice(0, 6).toLowerCase(); if (clean !== hexIn.value) hexIn.value = clean;
+    if (clean.length === 6) { [h, s, v] = hex2hsv("#" + clean); paint(true); }
+  });
+  hexIn.addEventListener("keydown", e => { if (e.key === "Enter") closePicker(true); });
+  el.querySelector(".old").onclick = () => { [h, s, v] = hex2hsv(old); paint(); };
+  el.querySelectorAll(".sws span").forEach(sp => sp.onclick = () => { [h, s, v] = hex2hsv(sp.dataset.c); paint(); });
+  el.querySelector(".cpok").onclick = () => closePicker(true);
+  el.querySelector(".cpcancel").onclick = () => closePicker(false);
+  paint();
+  hexIn.focus(); hexIn.select();
+}
+// troca a janelinha nativa por esse seletor em todo campo de cor
+document.addEventListener("click", e => {
+  const t = e.target;
+  if (t.matches && t.matches('input[type=color]') && !t.disabled) { e.preventDefault(); openPicker(t); return; }
+  if (cpState && !e.target.closest("#cp")) closePicker(true);  // clicou fora: mantem a cor escolhida
+}, true);
+document.addEventListener("keydown", e => { if (cpState && e.key === "Escape") { e.stopPropagation(); closePicker(false); } }, true);
+
+// ---------- cores: campo hex + copiar + paletas ----------
+const HEX = /^#[0-9a-f]{6}$/i;
+function colorField(k, v, optional) {
+  // duas formas: "🎨 Do tema" (papel do tema, muda junto com o tema) ou "Fixa" (cor que nao muda)
+  const role = ROLE_RE.test(v || "") ? v : "";
+  const val = role ? roleColor(role) : (HEX.test(v || "") ? v.toLowerCase() : "");
+  const tc = themeCols();
+  return `<span class="cf" data-cf="${k}" style="display:flex;flex-direction:column;gap:5px;align-items:flex-start">
+    <span class="seg"><button type="button" data-cmode="${k}" data-m="theme" class="${role ? "on" : ""}" title="a cor muda junto quando você troca o tema">🎨 Do tema</button><button type="button" data-cmode="${k}" data-m="fixed" class="${role ? "" : "on"}" title="cor que não muda com o tema">Fixa</button></span>
+    <span data-roles="${k}" style="display:${role ? "flex" : "none"};gap:5px;align-items:center;flex-wrap:wrap">${THEMES.roles.map(([r, l]) => `<span class="rb ${"@" + r === role ? "on" : ""}" data-role="@${r}" data-rk="${k}" title="${l}" style="background:${tc[r]}"></span>`).join("")}<span class="muted" data-rname="${k}" style="font-size:11px">${role ? roleLabel(role) : ""}</span></span>
+    <span data-fixed="${k}" style="display:${role ? "none" : "flex"};gap:4px;align-items:center">
+      <input type="color" data-k="${k}" value="${val || "#000000"}" ${optional && !val ? "disabled" : ""}>
+      <input type="text" class="hex" data-hex="${k}" value="${val.slice(1)}" placeholder="rrggbb" spellcheck="false" style="width:64px;font-family:Consolas,monospace">
+      <button type="button" data-copy="${k}" title="copiar ${val.slice(1)}" style="width:30px;height:28px;padding:0;display:inline-flex;align-items:center;justify-content:center;flex:none;line-height:1">⧉</button>
+      ${optional ? `<label style="font-size:11px"><input type="checkbox" data-clear="${k}" ${val ? "" : "checked"}> nenhum</label>` : ""}
+    </span></span>`;
+}
+function setColorUI(p, k, v) {  // atualiza o campo (Do tema / Fixa, bolinha marcada, hex) pro valor v
+  const role = ROLE_RE.test(v || "");
+  p.querySelectorAll(`[data-cmode="${k}"]`).forEach(b => b.classList.toggle("on", (b.dataset.m === "theme") === role));
+  const roles = p.querySelector(`[data-roles="${k}"]`), fixed = p.querySelector(`[data-fixed="${k}"]`);
+  if (roles) roles.style.display = role ? "flex" : "none";
+  if (fixed) fixed.style.display = role ? "none" : "flex";
+  p.querySelectorAll(`[data-rk="${k}"]`).forEach(sp => sp.classList.toggle("on", sp.dataset.role === v));
+  const rn = p.querySelector(`[data-rname="${k}"]`); if (rn) rn.textContent = role ? roleLabel(v) : "";
+  const hex = p.querySelector(`[data-hex="${k}"]`), col = p.querySelector(`input[type=color][data-k="${k}"]`), clr = p.querySelector(`[data-clear="${k}"]`);
+  const fx = role ? roleColor(v) : (HEX.test(v || "") ? v.toLowerCase() : "");
+  if (hex) hex.value = fx.replace("#", "");
+  if (col) { col.value = fx || "#000000"; col.disabled = !fx && !!clr; }
+  if (clr) clr.checked = !fx;
+}
+function setColor(p, wd, k, v) {
+  wd[k] = v; if (wd !== lay) propagate(k);
+  setColorUI(p, k, v); activeColorKey = k; schedulePreview(); renderPalette();
+}function noteRecent(c) {
+  if (!HEX.test(c)) return;
+  c = c.toLowerCase();
+  PAL.recent = [c, ...PAL.recent.filter(x => x !== c)].slice(0, 16);
+  savePalettes(); renderPalette();
+}
+let palTimer = null;
+function savePalettes() { clearTimeout(palTimer); palTimer = setTimeout(() => fetch("/api/palettes", {method: "POST", body: JSON.stringify(PAL)}).catch(() => {}), 400); }
+function bindColorFields(p, wd) {
+  p.querySelectorAll("[data-cmode]").forEach(b => b.onclick = () => {
+    const k = b.dataset.cmode, cur = wd[k];
+    if (b.dataset.m === "theme") setColor(p, wd, k, ROLE_RE.test(cur || "") ? cur : nearestRole(cur));
+    else if (ROLE_RE.test(cur || "")) setColor(p, wd, k, roleColor(cur));
+    else setColorUI(p, k, cur);
+  });
+  p.querySelectorAll("[data-rk]").forEach(sp => sp.onclick = () => setColor(p, wd, sp.dataset.rk, sp.dataset.role));
+  p.querySelectorAll("input[type=color][data-k]").forEach(el => {
+    const k = el.dataset.k, hex = p.querySelector(`[data-hex="${k}"]`);
+    el.addEventListener("focus", () => { activeColorKey = k; });
+    el.addEventListener("input", () => { hex.value = el.value.slice(1); activeColorKey = k; });
+    el.addEventListener("change", () => noteRecent(el.value));
+  });
+  p.querySelectorAll("[data-hex]").forEach(hex => {
+    const k = hex.dataset.hex;
+    hex.addEventListener("focus", () => { activeColorKey = k; });
+    hex.addEventListener("input", () => {  // so aceita 0-9 a-f: '#' e outros caracteres somem (inclusive ao colar); "@papel" = cor do tema
+      const clean = hex.value.startsWith("@") ? hex.value.replace(/[^a-z0-9@]/gi, "").slice(0, 8).toLowerCase() : hex.value.replace(/[^0-9a-f]/gi, "").slice(0, 6).toLowerCase();
+      if (clean !== hex.value) { const pos = hex.selectionStart; hex.value = clean; try { hex.setSelectionRange(pos - 1, pos - 1); } catch (e) {} }
+    });
+    hex.addEventListener("change", () => {
+      const r = hex.value.trim().toLowerCase();
+      if (ROLE_RE.test(r)) { setColor(p, wd, k, r); return; }
+      const v = "#" + r;
+      if (!HEX.test(v)) { setColorUI(p, k, wd[k]); return; }
+      setColor(p, wd, k, v); noteRecent(v);
+    });
+  });
+  p.querySelectorAll("[data-copy]").forEach(b => b.onclick = async () => {
+    const k = b.dataset.copy, v = p.querySelector(`[data-hex="${k}"]`).value;
+    if (!v) return;
+    try { await navigator.clipboard.writeText(v); } catch (e) {}
+    status("copiado " + v); b.textContent = "✓"; setTimeout(() => b.textContent = "⧉", 900);
+  });
+}function usedColors() {
+  const out = new Set();
+  if (lay) { if (HEX.test(lay.background || "")) out.add(lay.background.toLowerCase()); lay.widgets.forEach(w => { for (const v of Object.values(w)) if (typeof v === "string" && HEX.test(v)) out.add(v.toLowerCase()); }); }
+  return [...out];
+}
+function applyColor(c) {
+  const p = $("props"); let wd, k = activeColorKey;
+  if (sel < 0) {  // nenhum widget: aplica no fundo do layout
+    if (!lay || !p.querySelector('[data-cf="background"]')) { status("selecione um widget e um campo de cor"); return; }
+    wd = lay; k = "background";
+  } else {
+    wd = lay.widgets[sel];
+    if (!k || !(k in wd) || !p.querySelector(`[data-cf="${k}"]`)) { const first = p.querySelector("[data-cf]"); if (!first) { status("este widget não tem cor"); return; } k = first.dataset.cf; }
+  }
+  setColor(p, wd, k, c); noteRecent(c);
+}function swatches(list, extra, group) {
+  // group = "recent" ou nome da paleta salva: mostra um x pra remover a cor (as "Na tela" vem do layout, nao removem)
+  return `<div style="display:flex;flex-wrap:wrap;gap:4px;margin:4px 0 8px">${list.map(c => `<span class="sw" data-c="${c}" title="${c.replace("#", "")}${group ? " (botão direito ou × remove)" : ""}" style="position:relative;width:22px;height:22px;border-radius:4px;background:${c};border:1px solid #555;cursor:pointer">${group ? `<b class="swdel" data-g="${group}" data-c="${c}" title="remover da paleta">×</b>` : ""}</span>`).join("")}${extra || ""}</div>`;
+}
+function removeColor(group, c) {
+  if (group === "recent") PAL.recent = PAL.recent.filter(x => x !== c);
+  else if (PAL.saved[group]) { PAL.saved[group] = PAL.saved[group].filter(x => x !== c); if (!PAL.saved[group].length && confirm("A paleta '" + group + "' ficou vazia. Apagar a paleta?")) delete PAL.saved[group]; }
+  savePalettes(); renderPalette(); status("cor " + c.replace("#", "") + " removida");
+}
+function renderPalette() {
+  const el = $("palette"); if (!el || !lay) return; el.className = "";
+  const tc = themeCols();
+  let html = `<div class="muted" title="cores do tema: o widget muda junto quando o tema muda">Tema (${themeName()})</div><div style="display:flex;flex-wrap:wrap;gap:4px;margin:4px 0 8px">${THEMES.roles.map(([k, lbl]) => `<span class="sw" data-c="@${k}" title="${lbl} (@${k})" style="width:22px;height:22px;border-radius:50%;background:${tc[k]};border:1px solid #888;cursor:pointer"></span>`).join("")}</div>`;
+  html += `<div class="muted">Na tela</div>` + swatches(usedColors(), `<button id="palSave" title="salva as cores em uso como uma paleta com nome" style="padding:2px 6px">salvar…</button>`);
+  html += `<div class="muted">Recentes</div>` + (PAL.recent.length ? swatches(PAL.recent, "", "recent") : `<div class="muted" style="font-size:11px;margin-bottom:8px">nenhuma ainda</div>`);
+  for (const [name, cols] of Object.entries(PAL.saved)) {
+    html += `<div class="muted" style="display:flex;justify-content:space-between;align-items:center">${name}<button data-paldel="${name}" title="apagar esta paleta" style="padding:0 6px;font-size:11px">×</button></div>` + swatches(cols, "", name);
+  }
+  html += `<div class="muted" style="font-size:11px">Clique numa cor pra aplicar no último campo de cor selecionado. Em Recentes e nas paletas salvas, o × (ou botão direito) remove a cor.</div>`;
+  el.innerHTML = html;
+  el.querySelectorAll(".sw").forEach(s => s.onclick = () => applyColor(s.dataset.c));
+  el.querySelectorAll(".swdel").forEach(x => {
+    x.onclick = e => { e.stopPropagation(); removeColor(x.dataset.g, x.dataset.c); };
+    x.parentElement.oncontextmenu = e => { e.preventDefault(); removeColor(x.dataset.g, x.dataset.c); };
+  });
+  $("palSave").onclick = () => { const n = prompt("Nome da paleta:", name); if (!n) return; PAL.saved[n] = usedColors(); savePalettes(); renderPalette(); };
+  el.querySelectorAll("[data-paldel]").forEach(b => b.onclick = () => { if (confirm("Apagar a paleta '" + b.dataset.paldel + "'?")) { delete PAL.saved[b.dataset.paldel]; savePalettes(); renderPalette(); } });
+}
+
+// ---------- temas de cor: "@accent", "@text"... trocam de cor junto com o tema (themes.py) ----------
+const ROLE_RE = /^@(bg|card|accent|text|sub|track|accent2)$/;
+function themeName() { return (lay && lay.theme) || THEMES.active; }
+function themeCols() {
+  const t = THEMES.themes.find(x => x.name === themeName()) || THEMES.themes.find(x => x.name === THEMES.active);
+  return t ? t.colors : {};
+}
+function roleColor(v) { return ROLE_RE.test(v || "") ? (themeCols()[v.slice(1)] || "#000000") : v; }
+function roleLabel(v) { const r = THEMES.roles.find(([k]) => "@" + k === v); return r ? r[1] : v; }
+function nearestRole(hex) {  // cor fixa -> papel do tema mais parecido (ao trocar o campo pra "Do tema")
+  if (!HEX.test(hex || "")) return "@accent";
+  const c = themeCols(), rgb = x => [1, 3, 5].map(i => parseInt(x.substr(i, 2), 16)), a = rgb(hex);
+  let best = "accent", bd = Infinity;
+  for (const [k] of THEMES.roles) {
+    if (!HEX.test(c[k] || "")) continue;
+    const b = rgb(c[k]), d = (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2;
+    if (d < bd) { bd = d; best = k; }
+  }
+  return "@" + best;
+}
+function afterThemeChange() { fillProps(); renderPalette(); refreshPreview(); }
+
+// ---------- abas: Layouts ("Layout de cada tela" + editor) e Tema ----------
+let view = "home";
+function setView(v) {
+  view = v;
+  document.body.classList.remove("v-home", "v-theme");
+  if (v !== "edit") document.body.classList.add("v-" + v);
+  $("tabLayouts").classList.toggle("on", v !== "theme"); $("tabTheme").classList.toggle("on", v === "theme");
+  if (v === "home") renderHome(); else if (v === "theme") renderThemeView(); else { drawStage(); refreshPreview(); }
+}
+async function editLayout(n) { await loadList(n); await loadLayout(n); setView("edit"); }
+const SLOTS = [
+  {key: "", title: "🖥 Tela normal", when: "padrão: aparece quando nenhum outro modo está ativo"},
+  {key: "game", title: "🎮 Jogando", when: "troca sozinho quando um jogo abre"},
+  {key: "music", title: "🎵 Ouvindo música", when: "troca sozinho quando uma música ou vídeo toca"},
+];
+function themedTag(l) {
+  return !l ? "" : l.themed ? `<span class="ttag t" title="muda de cor quando você troca o tema">🎨 segue o tema</span>`
+                            : `<span class="ttag f" title="não muda com o tema">🔒 cores fixas</span>`;
+}
+let homeMode = "";  // modo mostrado na aba Layouts: "" tela normal (padrao) ou a key de um SLOTS
+async function renderHome() {
+  const el = $("homeView"), info = await api("layoutinfo"), t = Date.now();
+  const slot = SLOTS.find(s => s.key === homeMode) || SLOTS[0];
+  const cur = homeMode ? info[homeMode + "_layout"] : info.active;
+  const list = info.layouts.filter(l => (l.category || "") === homeMode);
+  const card = l => `<div class="lyc ${l.name === cur ? "on" : ""}" data-use="${esc(l.name)}" title="clique pra usar este layout em: ${slot.title}">
+      ${l.name === cur ? `<span class="chk">✓ em uso</span>` : ""}
+      <img src="/api/preview/${encodeURIComponent(l.name)}?t=${t}" alt="">
+      <b>${esc(l.name)}</b>${themedTag(l)}
+      <div class="act"><button data-edit="${esc(l.name)}" class="lyedit">✎ Editar layout</button></div></div>`;
+  const off = homeMode ? `<div class="lyc ${cur ? "" : "on"}" data-use="" title="não troca de layout nesse momento">
+      ${cur ? "" : `<span class="chk">✓ em uso</span>`}
+      <div class="offimg">🚫<br>Desligado<br><small>a tela continua no layout normal</small></div><b>(desligado)</b></div>` : "";
+  el.innerHTML = `<h2 style="margin:0 0 10px;font-size:18px">Layouts</h2>
+    <div class="modebar"><label for="homeMode">Modo</label><div class="modepick"><select id="homeMode">${SLOTS.map(s => `<option value="${s.key}" ${s.key === homeMode ? "selected" : ""}>${s.title}</option>`).join("")}</select>
+      <span class="modewhen">${slot.when}</span></div></div>
+    <div class="muted" style="margin-bottom:14px">Clique num layout pra usar nesse modo. Prioridade quando mais de um acontece: jogo &gt; música &gt; tela normal. As cores vêm da aba 🎨 Tema.</div>
+    <div class="lygrid">${off}${list.map(card).join("")}</div>
+    ${list.length ? "" : `<div class="muted" style="margin-top:10px">Nenhum layout desse modo ainda. Em "☰ Todos os layouts" dá pra mover um layout pra cá.</div>`}
+    <div class="row" style="margin-top:18px;gap:8px"><button id="hmNew">＋ Novo layout</button><button id="hmAll">☰ Todos os layouts</button></div>
+    <div class="muted" style="font-size:12px;margin-top:8px">Em "Todos os layouts" dá pra renomear, duplicar, excluir, importar/exportar e mover layouts entre os modos.</div>`;
+  $("homeMode").onchange = e => { homeMode = e.target.value; renderHome(); };
+  el.querySelectorAll(".lyc[data-use]").forEach(c => c.onclick = async e => {
+    if (e.target.closest("button")) return;
+    const v = c.dataset.use; if (v === (cur || "")) return;
+    const r = homeMode ? await fetch("/api/settings", {method: "POST", body: JSON.stringify({[homeMode]: {layout: v}})})
+                       : await fetch("/api/apply/" + encodeURIComponent(v), {method: "POST"});
+    if (!r.ok) { alert("Erro ao salvar"); return; }
+    status(homeMode ? (v ? `${slot.title}: ${v}` : `${slot.title}: desligado`) : "na tela: " + v);
+    if (!homeMode) loadList(name);
+    renderHome();
+  });
+  el.querySelectorAll("[data-edit]").forEach(b => b.onclick = () => editLayout(b.dataset.edit));
+  $("hmAll").onclick = openManager;
+  $("hmNew").onclick = async () => {
+    const src = cur || info.active;
+    const nv = prompt("Nome do novo layout (cópia de '" + src + "'):", src + "-2"); if (!nv) return;
+    const r = await fetch("/api/duplicate/" + encodeURIComponent(src), {method: "POST", body: JSON.stringify({new: nv})}); const j = await r.json();
+    if (!r.ok) { alert(j.error); return; }
+    editLayout(j.created);
+  };
+}
+
+let thEdit = null, thToken = 0;  // thEdit = {old, name, colors}: tema meu sendo criado/editado
+// aba Tema: uma linha por tema com TODAS as telas (uma por SLOTS) nas cores dele; clicar aplica em tudo
+async function renderThemeView() {
+  const el = $("themeView"), token = ++thToken;
+  const [th, info] = await Promise.all([api("themes"), api("layoutinfo")]);
+  if (token !== thToken) return;
+  THEMES = th;
+  const byName = Object.fromEntries(info.layouts.map(l => [l.name, l]));
+  // telas mostradas: as que tem layout (modo desligado usa o primeiro layout daquele tipo, so pra previa)
+  const screens = SLOTS.map(s => ({...s, lay: s.key ? (info[s.key + "_layout"] || (info.layouts.find(l => l.category === s.key) || {}).name || "") : info.active}))
+    .filter(s => s.lay && byName[s.lay]);
+  const fixed = screens.filter(s => (s.key ? info[s.key + "_layout"] : true) && !byName[s.lay].themed);
+  const dots = c => THEMES.roles.map(([k, l]) => `<i title="${l}" style="background:${c[k]}"></i>`).join("");
+  const shots = (tname) => `<div class="thshots">${screens.map(s => `<figure><img data-th="${esc(tname)}" data-lay="${esc(s.lay)}" alt=""><figcaption>${s.title}</figcaption></figure>`).join("")}</div>`;
+  const row = t => `<div class="thr ${t.name === THEMES.active ? "on" : ""}" data-use="${esc(t.name)}" title="clique pra usar este tema em todas as telas">
+      <div class="thname"><b>${esc(t.name)}</b>${t.name === THEMES.active ? `<span class="chk">✓ em uso</span>` : ""}<div class="dots">${dots(t.colors)}</div>
+        <div class="act">${t.builtin ? "" : `<button data-edit="${esc(t.name)}">Editar</button>`}<button data-dup="${esc(t.name)}" title="cria uma cópia que dá pra editar">Duplicar</button>${t.builtin ? "" : `<button data-del="${esc(t.name)}" class="danger" title="excluir este tema">Excluir</button>`}</div></div>
+      ${shots(t.name)}</div>`;
+  el.innerHTML = `<div style="display:flex;gap:20px;align-items:flex-start">
+    <div style="flex:1;min-width:0">
+      <h2 style="margin:0 0 4px;font-size:18px">Tema de cores</h2>
+      <div class="muted" style="margin-bottom:14px">O mesmo tema vale pra todas as telas. Clique num tema pra usar: todas as telas mudam juntas.</div>
+      ${fixed.length ? `<div class="warnbox">⚠ ${fixed.length === 1 ? "Este layout em uso tem <b>cores fixas</b> e não muda" : "Estes layouts em uso têm <b>cores fixas</b> e não mudam"} com o tema:
+          ${fixed.map(s => `<div style="display:flex;gap:8px;align-items:center;margin-top:6px">${s.title}: <b>${esc(s.lay)}</b> <button data-conv="${esc(s.lay)}">Converter pra seguir o tema</button></div>`).join("")}
+          <div class="muted" style="font-size:11px;margin-top:6px">Converter troca as cores que batem com um tema pelas cores do tema (cores de alerta e de estado ficam fixas) e guarda uma cópia em config/backup-temas.</div></div>` : ""}
+      <h3>Temas prontos</h3><div class="throws">${THEMES.themes.filter(t => t.builtin).sort((a, b) => (b.name === THEMES.active) - (a.name === THEMES.active)).map(row).join("")}</div>
+      <h3 style="margin-top:18px">Meus temas</h3><div class="throws">${THEMES.themes.filter(t => !t.builtin).map(row).join("")}
+        <div class="thr" id="thNew" style="justify-content:center;align-items:center;min-height:80px;color:var(--dim)">＋ Criar tema a partir do atual</div></div>
+    </div>
+    ${thEdit ? `<div id="thSide" style="width:330px;flex:none;position:sticky;top:0"></div>` : ""}</div>`;
+  const find = n => THEMES.themes.find(t => t.name === n);
+  if (thEdit) {
+    $("thSide").innerHTML = `<div class="infobox" style="background:var(--panel);border-color:var(--line)">
+      <h3 style="margin-top:0">${thEdit.old ? "Editar tema" : "Novo tema"}</h3>
+      <label class="muted" style="display:block">Nome <input type="text" id="thName" value="${esc(thEdit.name)}" maxlength="40" style="width:100%"></label>
+      <div class="prop" style="margin-top:8px">${THEMES.roles.map(([k, l]) => `<label>${l}</label><input type="color" data-role="${k}" value="${thEdit.colors[k]}">`).join("")}</div>
+      <div class="thshots" style="grid-template-columns:1fr 1fr">${screens.map(s => `<figure><img data-pv="1" data-lay="${esc(s.lay)}" alt=""><figcaption>${s.title}</figcaption></figure>`).join("")}</div>
+      <div class="row" style="justify-content:flex-end"><button id="thCancel">Cancelar</button><button id="thSave" class="primary">Salvar tema</button></div></div>`;
+  }
+  // layouts das telas (uma vez) e miniaturas: cada tela desenhada com as cores de cada tema
+  const lays = {};
+  for (const s of screens) { try { lays[s.lay] = await api("layout/" + encodeURIComponent(s.lay)); } catch (e) {} }
+  if (token !== thToken) return;
+  const shot = async (img, colors) => {
+    const lj = lays[img.dataset.lay]; if (!lj) return;
+    const r = await fetch("/api/preview?nogif=1", {method: "POST", body: JSON.stringify({layout: lj, colors})});
+    if (r.ok && token === thToken) { const old = img.src; img.src = URL.createObjectURL(await r.blob()); if (old && old.startsWith("blob:")) URL.revokeObjectURL(old); }
+  };
+  let pvT = null;
+  const pv = () => { clearTimeout(pvT); pvT = setTimeout(() => el.querySelectorAll("img[data-pv]").forEach(img => thEdit && shot(img, thEdit.colors)), 150); };
+  const post = async (act, body) => {
+    const r = await fetch("/api/themes/" + act, {method: "POST", body: JSON.stringify(body)}); const j = await r.json();
+    if (!r.ok) { alert(j.error || "erro"); return false; }
+    THEMES = j; afterThemeChange(); return true;
+  };
+  el.querySelectorAll(".thr[data-use]").forEach(c => c.onclick = async e => {
+    if (e.target.closest("button")) return;
+    if (c.dataset.use === THEMES.active) return;
+    if (await post("active", {name: c.dataset.use})) {
+      status("tema '" + c.dataset.use + "' ativo em todos os layouts que seguem o tema");
+      el.querySelectorAll(".thr[data-use]").forEach(x => x.classList.toggle("on", x.dataset.use === THEMES.active));  // sem redesenhar as miniaturas
+      el.querySelectorAll(".thr .chk").forEach(x => x.remove());
+      c.querySelector(".thname b").insertAdjacentHTML("afterend", `<span class="chk">✓ em uso</span>`);
+    }
+  });
+  el.querySelectorAll("[data-dup]").forEach(b => b.onclick = () => {
+    const nv = prompt("Nome do novo tema:", b.dataset.dup + " 2"); if (!nv) return;
+    thEdit = {old: null, name: nv.trim(), colors: {...find(b.dataset.dup).colors}}; renderThemeView();
+  });
+  el.querySelectorAll("[data-edit]").forEach(b => b.onclick = () => { const t = find(b.dataset.edit); thEdit = {old: t.name, name: t.name, colors: {...t.colors}}; renderThemeView(); });
+  el.querySelectorAll("[data-del]").forEach(b => b.onclick = async () => {
+    if (!confirm("Excluir o tema '" + b.dataset.del + "'? Layouts que fixavam esse tema voltam a seguir o tema geral.")) return;
+    if (thEdit && thEdit.old === b.dataset.del) thEdit = null;
+    if (await post("delete", {name: b.dataset.del})) renderThemeView();
+  });
+  $("thNew").onclick = () => { const t = find(THEMES.active); thEdit = {old: null, name: THEMES.active + " 2", colors: {...t.colors}}; renderThemeView(); };
+  el.querySelectorAll("[data-conv]").forEach(b => b.onclick = async () => {
+    const n = b.dataset.conv;
+    if (!confirm("Converter '" + n + "' pra seguir o tema?\nEle passa a usar as cores do tema atual (" + THEMES.active + "). Uma cópia do original fica em config/backup-temas.")) return;
+    if (n === name && JSON.stringify(lay) !== savedJSON) {
+      if (!confirm("O layout '" + n + "' está aberto no editor com alterações não salvas. Salvar antes de converter?")) return;
+      if (!await postOk("/api/layout/" + encodeURIComponent(n), JSON.stringify(lay))) return;
+      markSaved();
+    }
+    const r = await fetch("/api/convert/" + encodeURIComponent(n), {method: "POST", body: "{}"}); const j = await r.json();
+    if (!r.ok) { alert(j.error || "erro"); return; }
+    if (n === name) await loadLayout(n);
+    status(`'${n}': ${j.converted} cores agora seguem o tema, ${j.kept} ficaram fixas`);
+    renderThemeView();
+  });
+  if (thEdit) {
+    $("thName").oninput = e => { thEdit.name = e.target.value; };
+    el.querySelectorAll("#thSide [data-role]").forEach(inp => inp.addEventListener("input", () => { thEdit.colors[inp.dataset.role] = inp.value; pv(); }));
+    $("thCancel").onclick = () => { thEdit = null; renderThemeView(); };
+    $("thSave").onclick = async () => {
+      const nv = (thEdit.name || "").trim(); if (!nv) { alert("Dê um nome pro tema"); return; }
+      if (await post("save", {name: nv, old: thEdit.old, colors: thEdit.colors})) {
+        const act = !thEdit.old && confirm("Usar o tema '" + nv + "' agora?");
+        thEdit = null;
+        if (act) await post("active", {name: nv});
+        status("tema '" + nv + "' salvo"); renderThemeView();
+      }
+    };
+    pv();
+  }
+  // tema em uso primeiro, depois o resto (2 pedidos por vez)
+  const imgs = [...el.querySelectorAll("img[data-th]")].sort((a, b) => (b.dataset.th === THEMES.active) - (a.dataset.th === THEMES.active));
+  const worker = async () => { while (imgs.length && token === thToken) { const img = imgs.shift(), t = find(img.dataset.th); if (t) await shot(img, t.colors); } };
+  await Promise.all([worker(), worker()]);
+}
+
+// ---------- navegador de arquivos (lista pastas do PC pelo servidor) ----------
+async function openBrowser(wd, key, input) {
+  let last = ""; try { last = localStorage.getItem("usbmon_lastdir") || ""; } catch (e) {}
+  let dir = (wd[key] && wd[key].includes("/")) ? wd[key].slice(0, wd[key].lastIndexOf("/") + 1) : (last || "samples/gifs/");
+  const ov = document.createElement("div");
+  ov.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;z-index:50";
+  ov.innerHTML = `<div style="background:var(--panel);border:1px solid var(--line);border-radius:8px;width:min(900px,92vw);max-height:86vh;display:flex;flex-direction:column">
+    <div style="padding:10px 12px;display:flex;gap:6px;align-items:center;border-bottom:1px solid var(--line)"><button id="fbUp">▲</button><input id="fbDir" type="text" style="flex:1"><button id="fbGo">Ir</button><button id="fbClose">Fechar</button></div>
+    <div id="fbList" style="overflow:auto;padding:10px;flex:1;display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:10px;align-content:start"></div>
+    <div class="muted" style="padding:6px 12px;border-top:1px solid var(--line)">Clique numa imagem pra usar. Pastas abrem com um clique.</div></div>`;
+  document.body.appendChild(ov);
+  const close = () => ov.remove();
+  ov.querySelector("#fbClose").onclick = close; ov.onclick = e => { if (e.target === ov) close(); };
+  async function load(d) {
+    let r; try { r = await api("browse?dir=" + encodeURIComponent(d)); } catch (e) { return; }
+    if (r.error) { alert(r.error); return; }
+    dir = r.dir; ov.querySelector("#fbDir").value = dir;
+    try { if (dir) localStorage.setItem("usbmon_lastdir", dir); } catch (e) {}  // proxima vez abre aqui
+    const l = ov.querySelector("#fbList"); l.innerHTML = "";
+    const tile = "background:#16161d;border:1px solid var(--line);border-radius:8px;padding:6px;cursor:pointer;display:flex;flex-direction:column;gap:6px;min-width:0";
+    const cap = "font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:center";
+    for (const d2 of r.dirs) {
+      const e = document.createElement("div"); e.style.cssText = tile; e.title = d2;
+      e.innerHTML = `<div style="height:96px;display:flex;align-items:center;justify-content:center;font-size:44px">📁</div><div style="${cap}">${d2.split("/").filter(Boolean).pop() || d2}</div>`;
+      e.onclick = () => load(d2); l.appendChild(e);
+    }
+    for (const f of r.files) {
+      const e = document.createElement("div"); e.style.cssText = tile; e.title = f;
+      e.innerHTML = `<div style="height:96px;display:flex;align-items:center;justify-content:center;background:repeating-conic-gradient(#2a2a33 0 25%,#202028 0 50%) 0 0/16px 16px;border-radius:4px;overflow:hidden">
+        <img loading="lazy" src="/api/imgfile?path=${encodeURIComponent(f)}" style="max-width:100%;max-height:96px;image-rendering:pixelated" alt=""></div>
+        <div style="${cap}">${f.split("/").pop()}</div>`;
+      e.onmouseenter = () => { e.style.borderColor = "var(--selc)"; }; e.onmouseleave = () => { e.style.borderColor = ""; };
+      e.onclick = () => { wd[key] = f; propagate(key); input.value = f; close(); drawList(); drawStage(); gifNote(wd); schedulePreview(); }; l.appendChild(e);  // drawStage troca o GIF animado da previa
+    }
+    if (!r.dirs.length && !r.files.length) l.innerHTML = `<div class="muted">Nenhuma pasta ou imagem aqui.</div>`;
+    ov.querySelector("#fbUp").onclick = () => load(r.parent === null ? "" : r.parent);
+  }
+  ov.querySelector("#fbGo").onclick = () => load(ov.querySelector("#fbDir").value);
+  ov.querySelector("#fbDir").onkeydown = e => { if (e.key === "Enter") load(e.target.value); };
+  load(dir);
+}
+
+// ---------- layouts ----------
+async function loadList(keep) {
+  const r = await api("layoutinfo");  // layouts separados em normais e de modo jogo
+  const cur = keep || r.active;
+  const opt = l => `<option value="${l.name}" ${l.name === cur ? "selected" : ""}>${l.name}${l.name === r.active ? " (na tela)" : ""}</option>`;
+  const normal = r.layouts.filter(l => !l.category), games = r.layouts.filter(l => l.category === "game"),
+        musics = r.layouts.filter(l => l.category === "music");
+  $("layoutSel").innerHTML = `<optgroup label="Padrão">${normal.map(opt).join("")}</optgroup>`
+    + (games.length ? `<optgroup label="🎮 Jogo">${games.map(opt).join("")}</optgroup>` : "")
+    + (musics.length ? `<optgroup label="🎵 Música">${musics.map(opt).join("")}</optgroup>` : "")
+    ;
+  return cur;
+}
+async function loadLayout(n) {
+  lay = await api("layout/" + encodeURIComponent(n)); name = n; sel = -1; selSet = new Set();
+  $("panel").value = lay.panel || "320x480"; $("orient").value = lay.orientation; $("bright").value = lay.brightness; $("interval").value = lay.interval;
+  drawList(); drawStage(); fillProps(); refreshPreview(); resetHistory(); markSavedLoaded(); status("layout '" + n + "' carregado");
+}
+function markSavedLoaded() {  // o que veio do disco e o "salvo"; se houver rascunho diferente, oferece recuperar
+  savedJSON = JSON.stringify(lay); offerDraft();
+}
+$("layoutSel").onchange = e => loadLayout(e.target.value);
+$("btnUndo").onclick = undo; $("btnRedo").onclick = redo;
+$("btnNew").onclick = async () => { const n = prompt("Nome do novo layout (copia o atual):", name + "-2"); if (!n) return; await fetch("/api/layout/" + encodeURIComponent(n), {method:"POST", body: JSON.stringify(lay)}); await loadList(n); loadLayout(n); };
+$("btnSave").onclick = async () => { if (!await postOk("/api/layout/" + encodeURIComponent(name), JSON.stringify(lay))) return; markSaved(); status("salvo " + new Date().toLocaleTimeString()); };
+// layout de modo (jogo, musica...): "aplicar" so mostra por uns segundos (o padrao da tela nao muda)
+const MODE_NAME = {game: "jogo", music: "música"};
+function previewMsg(j) {
+  return `'${j.preview}' é layout de ${MODE_NAME[j.mode] || j.mode}: mostrando na tela por ${j.seconds} s pra conferir, depois volta sozinho`;
+}
+$("btnApply").onclick = async () => {
+  const r = await postOk("/api/apply/" + encodeURIComponent(name), JSON.stringify(lay)); if (!r) return;
+  let j = {}; try { j = await r.json(); } catch (e) {}
+  markSaved(); await loadList(name);
+  status(j.preview ? previewMsg(j) : "aplicado na tela " + new Date().toLocaleTimeString());
+};
+$("btnDelete").onclick = async () => {
+  if (!confirm("Excluir '" + name + "'?")) return;
+  const r = await fetch("/api/delete/" + encodeURIComponent(name), {method: "POST"}); const j = await r.json();
+  if (!r.ok) { alert(j.error); return; }
+  const n = await loadList(j.active); loadLayout(n);
+};
+$("panel").onchange = e => { lay.panel = e.target.value; lay.widgets.forEach(clampWidget); drawStage(); schedulePreview(); commit(true); };
+$("orient").onchange = e => { lay.orientation = e.target.value; lay.widgets.forEach(clampWidget); drawStage(); schedulePreview(); };
+$("bright").onchange = e => { lay.brightness = +e.target.value; };
+$("btnHome").onclick = () => setView("home");
+document.querySelectorAll("#topnav [data-view]").forEach(b => b.onclick = () => setView(b.dataset.view));
+$("interval").onchange = e => { lay.interval = +e.target.value; };
+$("zoom").onchange = e => { scale = +e.target.value; drawStage(); };
+
+// ---------- grade e snap ----------
+const SNAP_TOL = 5;  // px da tela (320x480): distancia em que gruda
+function gridOn() { return $("gridOn").checked; }
+function gridStep() { return +$("gridStep").value || 8; }
+function snapOn() { return $("snapOn").checked; }
+function drawGrid() {
+  const g = $("grid"); if (!gridOn()) { g.style.display = "none"; return; }
+  const s = gridStep() * scale;
+  g.style.display = "block";
+  g.style.backgroundImage = "linear-gradient(to right, rgba(255,255,255,.14) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,.14) 1px, transparent 1px)";
+  g.style.backgroundSize = `${s}px ${s}px`;
+}
+function snapEdges(xs, ys, exclude) {
+  // xs/ys = bordas (e centro) do que esta sendo movido. Procura a linha mais proxima entre:
+  // bordas/centros dos outros widgets, bordas/centro da tela e, se a grade estiver ligada, a grade.
+  const lx = [0, W() / 2, W()], ly = [0, H() / 2, H()];
+  lay.widgets.forEach((w, j) => {
+    if (exclude.has(j)) return;
+    lx.push(w.x, w.x + w.w / 2, w.x + w.w); ly.push(w.y, w.y + w.h / 2, w.y + w.h);
+    if (w.type === "box") { const m = Math.max(0, +(w.margin ?? CHILD_PAD)); if (m) { lx.push(w.x + m, w.x + w.w - m); ly.push(w.y + m, w.y + w.h - m); } }  // bordas internas
+  });
+  const best = (edges, lines) => {
+    let d = null, g = null;
+    for (const e of edges) for (const t of lines) { const dd = t - e; if (Math.abs(dd) <= SNAP_TOL && (d === null || Math.abs(dd) < Math.abs(d))) { d = dd; g = t; } }
+    if (gridOn()) { const st = gridStep(), e = edges[0], dd = Math.round(e / st) * st - e; if (Math.abs(dd) <= SNAP_TOL && (d === null || Math.abs(dd) < Math.abs(d))) { d = dd; g = null; } }
+    return [d || 0, g];
+  };
+  const [dx, gx] = best(xs, lx), [dy, gy] = best(ys, ly);
+  return {dx: Math.round(dx), dy: Math.round(dy), gx, gy};
+}
+function showGuides(s) {
+  const v = $("guideV"), h = $("guideH");
+  if (s.gx !== null && s.gx !== undefined) { v.style.left = (s.gx * scale) + "px"; v.style.display = "block"; } else v.style.display = "none";
+  if (s.gy !== null && s.gy !== undefined) { h.style.top = (s.gy * scale) + "px"; h.style.display = "block"; } else h.style.display = "none";
+}
+function showMeasure(x0, y0, x1, y1, exclude) {
+  // distancia em px ate o vizinho mais proximo em cada direcao (ou ate a borda da caixa pai / tela)
+  const par = parentBoxOf(x0, y0, x1, y1, exclude);
+  let L = par ? par.x : 0, R = par ? par.x + par.w : W(), T = par ? par.y : 0, B = par ? par.y + par.h : H();
+  lay.widgets.forEach((w, j) => {
+    if (exclude.has(j) || w === par || w.visible === false) return;
+    if (par && !inBox(w, par)) return;  // so irmaos
+    const vo = w.y < y1 && w.y + w.h > y0, ho = w.x < x1 && w.x + w.w > x0;
+    if (vo) { if (w.x + w.w <= x0) L = Math.max(L, w.x + w.w); if (w.x >= x1) R = Math.min(R, w.x); }
+    if (ho) { if (w.y + w.h <= y0) T = Math.max(T, w.y + w.h); if (w.y >= y1) B = Math.min(B, w.y); }
+  });
+  const cy = (y0 + y1) / 2, cx = (x0 + x1) / 2, s = scale;
+  const seg = (ax, ay, bx, by, n) => {
+    if (n <= 0) return "";
+    const hz = ay === by, x = Math.min(ax, bx) * s, y = Math.min(ay, by) * s, len = (hz ? Math.abs(bx - ax) : Math.abs(by - ay)) * s;
+    return `<div class="mline" style="left:${x}px;top:${y}px;${hz ? `width:${len}px;height:1px` : `width:1px;height:${len}px`}"></div>`
+         + `<div class="mtag" style="left:${(ax + bx) / 2 * s}px;top:${(ay + by) / 2 * s}px">${Math.round(n)}</div>`;
+  };
+  $("measure").innerHTML = seg(L, cy, x0, cy, x0 - L) + seg(x1, cy, R, cy, R - x1) + seg(cx, T, cx, y0, y0 - T) + seg(cx, y1, cx, B, B - y1);
+}
+function hideMeasure() { $("measure").innerHTML = ""; }
+function hideGuides() { $("guideV").style.display = "none"; $("guideH").style.display = "none"; }
+for (const id of ["gridOn", "gridStep", "snapOn", "marksOn"]) $(id).onchange = () => { drawGrid(); drawStage(); try { localStorage.setItem("usbmon_" + id, $(id).type === "checkbox" ? $(id).checked : $(id).value); } catch (e) {} };
+try {
+  if (localStorage.getItem("usbmon_gridOn") === "true") $("gridOn").checked = true;
+  if (localStorage.getItem("usbmon_gridStep")) $("gridStep").value = localStorage.getItem("usbmon_gridStep");
+  if (localStorage.getItem("usbmon_snapOn") === "false") $("snapOn").checked = false;
+  if (localStorage.getItem("usbmon_marksOn") === "true") $("marksOn").checked = true;
+} catch (e) {}
+$("stage").onpointerdown = e => {
+  if (!(e.target.id === "stage" || e.target.id === "preview")) return;
+  e.preventDefault();
+  const st = $("stage"), r = st.getBoundingClientRect(), sx = e.clientX, sy = e.clientY, additive = e.ctrlKey || e.shiftKey;
+  if (!additive) select(-1);
+  const band = document.createElement("div"); band.className = "band"; st.appendChild(band);
+  let dragged = false;
+  const rect = ev => ({x0: Math.min(sx, ev.clientX) - r.left, y0: Math.min(sy, ev.clientY) - r.top, w: Math.abs(ev.clientX - sx), h: Math.abs(ev.clientY - sy)});
+  const move = ev => { const q = rect(ev); if (q.w > 2 || q.h > 2) dragged = true; Object.assign(band.style, {left: q.x0 + "px", top: q.y0 + "px", width: q.w + "px", height: q.h + "px"}); };
+  const up = ev => {
+    window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); band.remove();
+    if (!dragged) return;
+    const q = rect(ev), x0 = q.x0 / scale, y0 = q.y0 / scale, x1 = (q.x0 + q.w) / scale, y1 = (q.y0 + q.h) / scale;
+    lay.widgets.forEach((wd, i) => { if (wd.x < x1 && wd.x + wd.w > x0 && wd.y < y1 && wd.y + wd.h > y0) selSet.add(i); });
+    sel = selSet.size ? [...selSet].pop() : -1; drawList(); drawStage(); fillProps();
+  };
+  window.addEventListener("pointermove", move); window.addEventListener("pointerup", up);
+};
+
+async function refreshLive() {
+  try { SOURCES = await api("sources"); $("live").innerHTML = SOURCES.map(s => `${s.label}: <b>${s.value === null ? "--" : (typeof s.value === "number" ? s.value.toFixed(1) : s.value)}</b>`).join("<br>"); } catch (e) {}
+}
+setInterval(refreshLive, 3000);
+// sinal de vida dedicado (a previa ja conta, mas abas em segundo plano sao freadas pelo navegador)
+let BUILD = null;  // versao do servidor quando a pagina abriu; mudou = programa atualizado, pagina velha
+async function ping() {
+  try {
+    const j = await (await fetch("/api/ping", {method: "POST"})).json();
+    setOffline(false);
+    if (BUILD === null) BUILD = j.build;
+    else if (j.build && j.build !== BUILD && !$("updBar")) {
+      const b = document.createElement("div"); b.id = "updBar";
+      b.style.cssText = "position:fixed;left:50%;bottom:16px;transform:translateX(-50%);background:var(--selc);color:#111;padding:10px 16px;border-radius:8px;font-weight:600;z-index:60;display:flex;gap:12px;align-items:center;box-shadow:0 4px 18px rgba(0,0,0,.5)";
+      b.innerHTML = `<span>O USB Screen foi atualizado. Recarregue o editor pra ver as novidades.</span><button id="updGo" class="primary">Salvar e recarregar</button><button id="updNo">Depois</button>`;
+      document.body.appendChild(b);
+      $("updGo").onclick = async () => { try { if (lay && name) await fetch("/api/layout/" + encodeURIComponent(name), {method: "POST", body: JSON.stringify(lay)}); } catch (e) {} location.reload(); };
+      $("updNo").onclick = () => b.remove();
+    }
+  } catch (e) { setOffline(true); }
+}
+ping(); setInterval(ping, 15000); setInterval(() => { if (offline) ping(); }, 3000);
+$("btnShutdown").onclick = async () => {
+  if (!confirm("Desligar o servidor do editor? A USB Screen continua rodando.")) return;
+  try { await fetch("/api/shutdown", {method: "POST"}); } catch (e) {}
+  document.body.innerHTML = `<div style="padding:40px;font-size:16px;line-height:1.6"><h2 style="color:#ffb347">Editor desligado</h2><p>A USB Screen continua rodando. Pra editar de novo, abra o atalho USB Screen.</p></div>`;
+};
+// ao fechar a aba avisa o servidor, que se encerra (um F5 recarrega antes do prazo e cancela)
+window.addEventListener("pagehide", () => { try { navigator.sendBeacon("/api/bye", ""); } catch (e) {} });
+
+(async () => {
+  try {
+    LIMITS = await api("limits");
+  } catch (e) {
+    const msg = location.protocol === "file:"
+      ? "Esta página foi aberta como arquivo. Abra o editor pelo atalho USB Screen (ou start-editor.bat na pasta do programa)."
+      : "Não consegui falar com o servidor do editor em " + location.origin + ". Abra o editor pelo atalho USB Screen (ou start-editor.bat na pasta do programa).";
+    document.body.innerHTML = `<div style="padding:40px;max-width:700px;font-size:16px;line-height:1.6"><h2 style="color:#ffb347">Editor sem servidor</h2><p>${msg}</p></div>`;
+    return;
+  }
+  $("panel").innerHTML = Object.entries(LIMITS.panels || {}).map(([k, p]) => `<option value="${k}">${p.label}</option>`).join("");
+  GIFS = await api("gifs"); await refreshLive();
+  let addTab = "geral";
+  try { addTab = localStorage.getItem("usbmon_addtab") || "geral"; } catch (e) {}
+  $("addBtns").innerHTML = `<div class="addtabs"><button data-at="geral">Geral</button><button data-at="clima">Clima</button><button data-at="midia">Mídia</button></div>`
+    + `<div data-pane="midia">`
+    + `<label class="feat"><input type="checkbox" data-feat="media"> Ler o que está tocando no Windows</label>`
+    + `<div class="muted" style="margin:0 0 6px">Spotify, YouTube no navegador, players… Desligado, nada é lido (vale pra todos os layouts).</div>`
+    + `<button data-t="media">${TYPE_NAMES.media}</button>`
+    + `<div class="muted" style="margin:6px 0 2px">Peças soltas:</div>`
+    + `<button data-t="media_cover">Capa</button>`
+    + MFIELDS.map(([f, lbl]) => `<button data-t="media_value" data-f="${f}">${lbl}</button>`).join("")
+    + `<button data-t="media_progress">Barra de progresso</button>`
+    + `<button data-t="spectrum">${TYPE_NAMES.spectrum}</button>`
+    + `<div class="muted" style="margin:4px 0 0">Equalizador: barras pelo som que sai no PC (qualquer app). Só mede o volume de cada faixa; nada é gravado.</div></div>`
+    + `<div data-pane="clima">`
+    + `<label class="feat"><input type="checkbox" data-feat="rain_alert"> Aviso de chuva chegando</label>`
+    + `<div class="muted" style="margin:0 0 6px">Tarja no topo da USB Screen quando a chuva estiver a até ~1 h (vale pra todos os layouts).</div>`
+    + ["weather", "forecast", "weather_icon"].map(t => `<button data-t="${t}">${TYPE_NAMES[t]}</button>`).join("")
+    + `<div class="muted" style="margin:6px 0 2px">Dados soltos (cada um numa caixa, a fonte se ajusta):</div>`
+    + WFIELDS.map(([f, lbl]) => `<button data-t="weather_value" data-f="${f}">${lbl}</button>`).join("")
+    + `<div class="muted" style="margin-top:8px">A cidade fica no botão ☀ Clima, no topo.</div></div>`
+    + `<div data-pane="geral">`
+    + Object.keys(TYPE_NAMES).filter(t => !WEATHER_TYPES.includes(t) && !MEDIA_TYPES.includes(t)).map(t => `<button data-t="${t}">${TYPE_NAMES[t]}</button>`).join("")
+    + `<div class="muted" style="margin-top:8px" data-i18n-html="help_sources">FPS do jogo, temperaturas, VRAM etc. não são widgets: são <b>fontes de dado</b>. Adicione um Texto / valor (ou Arco, Círculo, Gráfico) e escolha a fonte, ex. "FPS (RTSS)".</div></div>`;
+  const showAddTab = t => {
+    addTab = t; try { localStorage.setItem("usbmon_addtab", t); } catch (e) {}
+    $("addBtns").querySelectorAll("[data-at]").forEach(b => b.classList.toggle("on", b.dataset.at === t));
+    $("addBtns").querySelectorAll("[data-pane]").forEach(p => p.hidden = p.dataset.pane !== t);
+  };
+  $("addBtns").querySelectorAll("[data-at]").forEach(b => b.onclick = () => showAddTab(b.dataset.at));
+  showAddTab(addTab);
+  try {  // interruptores globais (config/settings.json "features")
+    const feats = (await api("settings")).features || {};
+    $("addBtns").querySelectorAll("[data-feat]").forEach(cb => {
+      cb.checked = feats[cb.dataset.feat] !== false;
+      cb.onchange = async () => { await fetch("/api/settings", {method: "POST", body: JSON.stringify({features: {[cb.dataset.feat]: cb.checked}})}); refreshPreview(); };
+    });
+  } catch (e) {}
+  $("addBtns").querySelectorAll("button[data-t]").forEach(b => b.onclick = () => addWidget(b.dataset.t, b.dataset.f ? {field: b.dataset.f} : null));
+  try { PAL = await api("palettes"); } catch (e) {}
+  try { THEMES = await api("themes"); } catch (e) {}
+  const n = await loadList(); await loadLayout(n); renderPalette(); status("");  // ao abrir nao precisa avisar que carregou
+  setView({"#theme": "theme", "#edit": "edit"}[location.hash] || "home");  // #theme / #edit abrem direto na aba
+})();
+</script>
+</body>
+</html>

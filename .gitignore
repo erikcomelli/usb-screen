@@ -1,0 +1,13 @@
+__pycache__/
+*.pyc
+build/
+dist/
+_internal/
+USBScreen.exe
+config/
+exports/
+assets/
+layouts/active.txt
+_lucide_dl/
+_meteocons_dl/
+*.spec
