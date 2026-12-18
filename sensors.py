@@ -13,6 +13,26 @@ from typing import Optional
 import psutil
 
 LHM_URL = "http://localhost:8085/data.json"
+LHM_RETRY_S = 5  # se o LHM nao responder (ex.: PC carregado abrindo jogo), tenta de novo em 5 s
+
+
+def _vram_total_registry() -> Optional[float]:
+    """VRAM total (MB) da maior placa de video, pelo registro do Windows (nao depende do LHM)."""
+    try:
+        import winreg
+        base = r"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}"
+        best = 0
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, base) as k:
+            for i in range(winreg.QueryInfoKey(k)[0]):
+                try:
+                    with winreg.OpenKey(k, winreg.EnumKey(k, i)) as sub:
+                        val, _ = winreg.QueryValueEx(sub, "HardwareInformation.qwMemorySize")
+                        best = max(best, int(val))
+                except (OSError, ValueError, TypeError):
+                    continue
+        return best / 2**20 if best else None
+    except Exception:
+        return None
 
 
 @dataclass
@@ -47,6 +67,7 @@ class Collector:
         self._last_net = psutil.net_io_counters()
         self._last_disk = psutil.disk_io_counters()
         self._lhm_fail_until = 0.0
+        self._vram_total_mb = _vram_total_registry()  # o total nunca muda: guarda pra nao depender do LHM
         psutil.cpu_percent(percpu=True)  # primeira chamada so inicializa
         try:  # uso de GPU / VRAM pelos contadores do Windows (nao precisa de programa extra)
             from gpupdh import GpuCounters
@@ -85,6 +106,10 @@ class Collector:
         self._last_t = now
 
         self._read_lhm(s)
+        if s.gpu_mem_total_mb:
+            self._vram_total_mb = s.gpu_mem_total_mb
+        else:
+            s.gpu_mem_total_mb = self._vram_total_mb
         if self._gpu is not None and (s.gpu_pct is None or s.gpu_mem_used_mb is None):
             pct, vram = self._gpu.read()
             if s.gpu_pct is None:
@@ -101,7 +126,7 @@ class Collector:
             with urllib.request.urlopen(self.lhm_url, timeout=0.5) as r:
                 data = json.load(r)
         except Exception:
-            self._lhm_fail_until = time.time() + 30  # tenta de novo em 30 s
+            self._lhm_fail_until = time.time() + LHM_RETRY_S
             return
         s.lhm_ok = True
         sensors = []
