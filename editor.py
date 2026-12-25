@@ -35,7 +35,8 @@ _bye_at = 0.0         # a pagina avisou que fechou (beforeunload)
 IDLE_EXIT_S = 1800    # sem nenhum request por esse tempo => encerra (se --auto-exit). Folgado de proposito:
                       # o Edge congela janela minimizada (abas em suspensao) e com 3 min o servidor caia com o
                       # editor ainda aberto. Fechar a janela continua encerrando na hora (via /api/bye).
-BYE_GRACE_S = 3       # apos o "bye", espera isso: um F5 recarrega a pagina antes e cancela
+_open_page = ""      # parte que a bandeja pediu pra janela aberta mostrar (Apoiar, Sobre)
+BYE_GRACE_S = 3      # apos o "bye", espera isso: um F5 recarrega a pagina antes e cancela
 def _build_id():
     """Muda quando o programa e atualizado (exe/editor.html novos): a pagina aberta avisa pra recarregar."""
     import sys
@@ -166,11 +167,14 @@ class Handler(BaseHTTPRequestHandler):
         _bye_at = 0.0
 
     def do_GET(self):
-        global _page_opened
+        global _page_opened, _open_page
         u = urlparse(self.path)
         parts = [unquote(p) for p in u.path.strip("/").split("/") if p]
         self._seen()
         try:
+            if parts == ["api", "openpage"]:  # a janela confere ao ganhar o foco; le uma vez e limpa
+                page, _open_page = _open_page, ""
+                return self._send(200, {"page": page})
             if not parts or parts == ["editor"]:  # "/editor" = endereco usado pelo atalho de aplicativo
                 _page_opened = True
                 with open(resource("editor.html"), "rb") as f:
@@ -280,7 +284,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(500, {"error": repr(e)})
 
     def do_POST(self):
-        global _bye_at
+        global _bye_at, _open_page
         u = urlparse(self.path)
         parts = [unquote(p) for p in u.path.strip("/").split("/") if p]
         if parts[:2] == ["api", "bye"]:
@@ -293,6 +297,10 @@ class Handler(BaseHTTPRequestHandler):
         if parts[:2] == ["api", "ping"]:
             self._seen()
             return self._send(200, {"ok": True, "build": BUILD_ID})
+        if parts[:2] == ["api", "openpage"]:  # bandeja pediu Apoiar/Sobre com a janela ja aberta
+            n = int(self.headers.get("Content-Length") or 0)
+            _open_page = (self.rfile.read(n).decode("utf-8", "ignore") if n else "").strip()[:20]
+            return self._send(200, {"ok": True})
         self._seen()
         try:
             if parts[:2] == ["api", "preview"]:

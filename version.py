@@ -10,7 +10,7 @@ import threading
 import time
 import urllib.request
 
-VERSION = "1.0.2"
+VERSION = "1.0.3"
 COPYRIGHT = "Copyright (C) 2026 Erik Comelli"
 REPO = "erikcomelli/usb-screen"  # "dono/repositorio" no GitHub; vazio = sem aviso de versao nova
 

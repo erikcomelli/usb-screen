@@ -1624,6 +1624,15 @@ async function ping() {
   } catch (e) { setOffline(true); }
 }
 ping(); setInterval(ping, 15000); setInterval(() => { if (offline) ping(); }, 3000);
+// janela ja aberta + clique em Apoiar/Sobre na bandeja: o app traz a janela pra frente e deixa o pedido aqui
+window.addEventListener("focus", async () => {
+  try {
+    const p = (await (await fetch("/api/openpage")).json()).page;
+    if (p === "support" && SUPPORT) openSupport();
+    else if (p === "about" && ABOUT) openAbout();
+    else if (p === "theme" || p === "edit") setView(p);
+  } catch (e) {}
+});
 $("btnShutdown").onclick = async () => {
   if (!confirm("Desligar o servidor do editor? A USB Screen continua rodando.")) return;
   try { await fetch("/api/shutdown", {method: "POST"}); } catch (e) {}

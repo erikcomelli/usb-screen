@@ -74,7 +74,32 @@ class Tray:
 
     @staticmethod
     def _launch(*args):
+        # quem recebeu o clique na bandeja pode trazer janela pra frente; repassa essa permissao pro
+        # processo que abre/foca o editor (senao o Windows so pisca o icone na barra de tarefas)
+        try:
+            import ctypes
+            ctypes.windll.user32.AllowSetForegroundWindow(-1)  # ASFW_ANY
+        except Exception:
+            pass
         subprocess.Popen(self_cmd(*args), creationflags=0x08000000)  # CREATE_NO_WINDOW
+
+    def _app(self, page=""):
+        """Editor: se a janela ja estiver aberta, a PROPRIA bandeja a traz pra frente (foi ela que recebeu o
+        clique, entao o Windows deixa trocar o foco; um processo novo pra isso era barrado). Senao, abre."""
+        # roda fora da thread do icone: se algo travar, o menu da bandeja continua respondendo
+        threading.Thread(target=self._app_worker, args=(page,), daemon=True).start()
+
+    def _app_worker(self, page):
+        try:
+            import appctl
+            wins = appctl.editor_windows()
+            if wins and appctl.server_up():
+                appctl.ask_page(page)
+                appctl.bring_to_front(wins[0])
+                return
+        except Exception:
+            pass
+        self._launch("app", *(("--page", page) if page else ()))
 
     def _quit(self):
         self.on_quit()
@@ -121,10 +146,10 @@ class Tray:
             Item(lambda _: t("rain"), lambda: self._toggle_feature("rain_alert"), checked=feat("rain_alert")),
             Item(lambda _: t("off"), self._toggle_off, checked=lambda _: bool(self.control.get("screen_off"))),
             Menu.SEPARATOR,
-            Item(lambda _: t("editor"), lambda: self._launch("app"), default=True),  # duplo clique no icone abre o editor
+            Item(lambda _: t("editor"), lambda: self._app(), default=True),  # duplo clique no icone abre o editor
             Item(lambda _: t("panel"), lambda: self._launch()),
-            Item(lambda _: t("support"), lambda: self._launch("app", "--page", "support"), visible=support.ENABLED),
-            Item(lambda _: t("about"), lambda: self._launch("app", "--page", "about")),
+            Item(lambda _: t("support"), lambda: self._app("support"), visible=support.ENABLED),
+            Item(lambda _: t("about"), lambda: self._app("about")),
             Menu.SEPARATOR,
             Item(lambda _: t("quit"), self._quit),
         )

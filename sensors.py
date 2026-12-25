@@ -14,6 +14,32 @@ import psutil
 
 LHM_URL = "http://localhost:8085/data.json"
 LHM_RETRY_S = 5  # se o LHM nao responder (ex.: PC carregado abrindo jogo), tenta de novo em 5 s
+# Vigia: o LHM as vezes fecha sozinho (ex.: crash no driver da AMD) e nada o religa ate reiniciar o PC.
+# Se ficar fora por LHM_DOWN_S e o processo nao existir, roda a tarefa que o proprio LHM cria
+# em Options > Run On Windows Startup. Sem a tarefa, nao faz nada.
+LHM_TASK = "LibreHardwareMonitor"
+LHM_DOWN_S = 60
+LHM_RESTART_EVERY_S = 180  # nao insiste mais que isso
+
+
+def _lhm_running() -> bool:
+    for p in psutil.process_iter(["name"]):
+        try:
+            if (p.info["name"] or "").lower() == "librehardwaremonitor.exe":
+                return True
+        except (psutil.Error, AttributeError):
+            continue
+    return False
+
+
+def _start_lhm_task() -> bool:
+    import subprocess
+    try:
+        r = subprocess.run(["schtasks", "/Run", "/TN", LHM_TASK], capture_output=True, timeout=10,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        return r.returncode == 0
+    except Exception:
+        return False
 
 
 def _vram_total_registry() -> Optional[float]:
@@ -67,6 +93,8 @@ class Collector:
         self._last_net = psutil.net_io_counters()
         self._last_disk = psutil.disk_io_counters()
         self._lhm_fail_until = 0.0
+        self._lhm_down_since = None   # quando o LHM parou de responder
+        self._lhm_restart_t = 0.0     # ultima vez que o vigia tentou religar
         self._vram_total_mb = _vram_total_registry()  # o total nunca muda: guarda pra nao depender do LHM
         psutil.cpu_percent(percpu=True)  # primeira chamada so inicializa
         try:  # uso de GPU / VRAM pelos contadores do Windows (nao precisa de programa extra)
@@ -119,6 +147,18 @@ class Collector:
         return s
 
     # ---- LibreHardwareMonitor ----------------------------------------------
+    def _watchdog(self, now: float):
+        """Religa o LHM se ele estiver fora ha LHM_DOWN_S e o processo nao existir (fica em segundo plano)."""
+        if now - self._lhm_down_since < LHM_DOWN_S or now - self._lhm_restart_t < LHM_RESTART_EVERY_S:
+            return
+        self._lhm_restart_t = now
+
+        def run():
+            if not _lhm_running():
+                _start_lhm_task()
+        import threading
+        threading.Thread(target=run, daemon=True).start()
+
     def _read_lhm(self, s: Stats):
         if time.time() < self._lhm_fail_until:
             return
@@ -126,8 +166,13 @@ class Collector:
             with urllib.request.urlopen(self.lhm_url, timeout=0.5) as r:
                 data = json.load(r)
         except Exception:
-            self._lhm_fail_until = time.time() + LHM_RETRY_S
+            now = time.time()
+            self._lhm_fail_until = now + LHM_RETRY_S
+            if self._lhm_down_since is None:
+                self._lhm_down_since = now
+            self._watchdog(now)
             return
+        self._lhm_down_since = None
         s.lhm_ok = True
         sensors = []
         _walk(data, [], sensors)

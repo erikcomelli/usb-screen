@@ -42,10 +42,23 @@ def server_up() -> bool:
 
 
 def editor_windows():
+    """Janelas do editor: so as do Edge com o titulo da USB Screen. Checar o processo importa: outra janela
+    pode comecar com "USB Screen" (ex.: VS Code com um projeto/conversa chamado assim) e era confundida."""
+    import psutil
     import win32gui
+    import win32process
     out = []
-    win32gui.EnumWindows(lambda h, _: out.append(h) if win32gui.IsWindowVisible(h)
-                         and win32gui.GetWindowText(h).startswith(TITLE) else None, None)
+
+    def check(h, _):
+        if not win32gui.IsWindowVisible(h) or not win32gui.GetWindowText(h).startswith(TITLE):
+            return
+        try:
+            pid = win32process.GetWindowThreadProcessId(h)[1]
+            if psutil.Process(pid).name().lower() == "msedge.exe":
+                out.append(h)
+        except Exception:
+            pass
+    win32gui.EnumWindows(check, None)
     return out
 
 
@@ -82,8 +95,81 @@ def style_window(hwnd):
         pass
 
 
+def bring_to_front(hwnd):
+    """Traz a janela que ja existe pra frente (restaura se estiver minimizada)."""
+    import win32con
+    import win32gui
+    # NAO usar AttachThreadInput nem tecla Alt falsa: em 25/12/2026 travaram o VS Code (precisou reiniciar o PC).
+    # A permissao de foco vem da bandeja (AllowSetForegroundWindow em tray._launch).
+    if win32gui.IsIconic(hwnd):
+        win32gui.ShowWindow(hwnd, win32con.SW_RESTORE)
+    else:
+        win32gui.ShowWindow(hwnd, win32con.SW_SHOW)
+    # por cima de todas por um instante: mesmo se o foco for negado, a janela aparece
+    flags = win32con.SWP_NOMOVE | win32con.SWP_NOSIZE
+    win32gui.SetWindowPos(hwnd, win32con.HWND_TOPMOST, 0, 0, 0, 0, flags)
+    win32gui.SetWindowPos(hwnd, win32con.HWND_NOTOPMOST, 0, 0, 0, 0, flags)
+    try:
+        win32gui.SetForegroundWindow(hwnd)
+    except Exception:
+        pass
+    # (minimizar+restaurar NAO: se o foco e negado, o Windows devolve a janela pra tras e ela "pisca")
+    import ctypes
+    if win32gui.GetForegroundWindow() != hwnd:
+        try:  # o mesmo que o Alt+Tab usa; nao mexe em outros programas
+            ctypes.windll.user32.SwitchToThisWindow(hwnd, True)
+        except Exception:
+            pass
+    if win32gui.GetForegroundWindow() != hwnd:
+        try:  # negado mesmo assim: pisca o icone na barra de tarefas (padrao do Windows pra pedir atencao)
+            class FLASHWINFO(ctypes.Structure):
+                _fields_ = [("cbSize", ctypes.c_uint), ("hwnd", ctypes.c_void_p), ("dwFlags", ctypes.c_uint),
+                            ("uCount", ctypes.c_uint), ("dwTimeout", ctypes.c_uint)]
+            FLASHW_ALL, FLASHW_TIMERNOFG = 0x3, 0xC  # pisca ate a janela ganhar o foco
+            fi = FLASHWINFO(ctypes.sizeof(FLASHWINFO), hwnd, FLASHW_ALL | FLASHW_TIMERNOFG, 0, 0)
+            ctypes.windll.user32.FlashWindowEx(ctypes.byref(fi))
+        except Exception:
+            pass
+
+
+def ask_page(page: str):
+    """Pede pra janela aberta mostrar uma parte (Apoiar, Sobre...); ela confere quando ganha o foco."""
+    if not page:
+        return
+    try:
+        req = urllib.request.Request(URL + "api/openpage", data=page.encode(), method="POST")
+        urllib.request.urlopen(req, timeout=1).close()
+    except Exception:
+        pass
+
+
 def main(page: str = ""):
-    """page: abre direto numa parte do editor (ex.: "support" = janela Apoiar)."""
+    """page: abre direto numa parte do editor (ex.: "support" = janela Apoiar).
+    Uma janela so: se ja estiver aberta, so traz pra frente; cliques seguidos enquanto abre sao ignorados."""
+    lock = None
+    try:
+        import win32event
+        # fica com a trava ate este processo terminar (o Windows solta sozinho, mesmo se der erro)
+        lock = win32event.CreateMutex(None, False, "Local\\USBScreen.AppLaunch")
+        if win32event.WaitForSingleObject(lock, 0) == win32event.WAIT_TIMEOUT:
+            return  # outro clique ja esta abrindo a janela
+    except Exception:
+        lock = None
+    try:
+        existing = editor_windows()
+    except Exception:
+        existing = []
+    if existing and server_up():
+        ask_page(page)
+        try:
+            bring_to_front(existing[0])
+        except Exception:
+            pass
+        return
+    _open(page)
+
+
+def _open(page: str = ""):
     app_url = APP_URL + ("#" + page if page else "")
     if not server_up():
         subprocess.Popen(self_cmd("editor", "--no-browser", "--auto-exit"),
