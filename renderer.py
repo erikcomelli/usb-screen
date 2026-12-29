@@ -117,7 +117,11 @@ class FrameBuffer:
         self.deferred_since = None  # desde quando ha regiao esperando (anti-fome)
         # cada tela tem sua vazao e seu custo por comando (screens.py); a Turing 3.5" e o padrao
         self.cmd_overhead = getattr(dev, "cmd_overhead", 2 * CMD_DELAY_S if not USE_INLINE else 0.002)
-        self.bytes_per_s = getattr(dev, "bytes_per_s", self.BYTES_PER_S)
+
+    @property
+    def bytes_per_s(self) -> float:
+        """Velocidade da tela: a medida ao vivo pelo driver (muda com a porta USB), ou o padrao dela."""
+        return max(20_000.0, float(getattr(self.dev, "bytes_per_s", self.BYTES_PER_S) or self.BYTES_PER_S))
 
     def cost(self, nbytes: int) -> float:
         return nbytes / self.bytes_per_s + self.cmd_overhead
@@ -126,6 +130,53 @@ class FrameBuffer:
     def to565(img: Image.Image) -> np.ndarray:
         a = np.asarray(img.convert("RGB"), dtype=np.uint16)
         return ((a[..., 0] & 0xF8) << 8) | ((a[..., 1] & 0xFC) << 3) | (a[..., 2] >> 3)
+
+    SPLIT_BLOCK = 8  # granularidade (linhas) dos cortes da divisao em sub-faixas
+
+    def _split_rows(self, diff, y0: int, y1: int, pause_bytes: int):
+        """Divide as linhas [y0,y1) em sub-faixas que minimizam (bytes enviados + pause_bytes por comando),
+        cortando so em multiplos de SPLIT_BLOCK linhas (programacao dinamica; ~0,1 ms num GIF 136x110).
+        Cada sub-faixa ja sai encolhida pras linhas que mudaram de fato."""
+        blk = self.SPLIT_BLOCK
+        if y1 - y0 <= blk or USE_INLINE:
+            return [(y0, y1)]
+        sub = diff[y0:y1]
+        rows_any = sub.any(axis=1)
+        n = (y1 - y0 + blk - 1) // blk
+        info = []  # por bloco: (primeira linha suja, ultima, coluna min, coluna max) ou None
+        for k in range(n):
+            a, b = k * blk, min((k + 1) * blk, y1 - y0)
+            ys = np.flatnonzero(rows_any[a:b])
+            if not len(ys):
+                info.append(None)
+                continue
+            xs = np.flatnonzero(sub[a:b].any(axis=0))
+            info.append((a + int(ys[0]), a + int(ys[-1]), int(xs[0]), int(xs[-1])))
+        best = [0.0] + [0.0] * n
+        cut = [0] * (n + 1)
+        for j in range(1, n + 1):
+            fy = ly = fx = lx = None
+            bj = None
+            for i in range(j - 1, -1, -1):  # sub-faixa = blocos i..j-1
+                inf = info[i]
+                if inf is not None:
+                    fy = inf[0]
+                    ly = inf[1] if ly is None else ly
+                    fx = inf[2] if fx is None else min(fx, inf[2])
+                    lx = inf[3] if lx is None else max(lx, inf[3])
+                c = best[i] + ((ly - fy + 1) * (lx - fx + 1) * 2 + pause_bytes if fy is not None else 0)
+                if bj is None or c < bj:
+                    bj, cut[j] = c, i
+            best[j] = bj
+        out = []
+        j = n
+        while j > 0:
+            i = cut[j]
+            seg = [inf for inf in info[i:j] if inf is not None]
+            if seg:  # encolhe pras linhas sujas
+                out.append((y0 + seg[0][0], y0 + seg[-1][1] + 1))
+            j = i
+        return out[::-1] or [(y0, y1)]
 
     def push(self, img: Image.Image, force: bool = False, budget: float = None, priority=()) -> int:
         """Manda o que mudou. budget = segundos que este push pode gastar (as regioes que nao
@@ -147,6 +198,10 @@ class FrameBuffer:
         if not diff_rows.any():
             self.pending = False
             return 0
+        # bytes que dariam pra mandar no tempo das pausas de um comando, na velocidade REAL da tela agora:
+        # juntar regioes so compensa se o lixo extra for menor que isso
+        bps = self.bytes_per_s
+        pause_bytes = int(2 * CMD_DELAY_S * bps) if not USE_INLINE else 600  # inline: so o custo do cabecalho
         # 1) faixas de linhas sujas, cada uma recortada nas colunas
         regs = []  # [x0, y0, x1, y1)
         y = 0
@@ -166,21 +221,25 @@ class FrameBuffer:
                 else:
                     break
             y1 = min(y1, h)
-            xs = np.flatnonzero(np.any(diff[y0:y1], axis=0))
-            # quebra em grupos de colunas: so junta dois grupos se o vao custar menos que um comando a mais
-            max_gap = max(1, (2 * int(2 * CMD_DELAY_S * 250_000) // 2) // max(1, (y1 - y0) * 2)) if not USE_INLINE else 8
-            start_x = prev_x = int(xs[0])
-            for xv in xs[1:]:
-                xv = int(xv)
-                if xv - prev_x - 1 > max_gap:
-                    regs.append([start_x, y0, prev_x + 1, y1])
-                    start_x = xv
-                prev_x = xv
-            regs.append([start_x, y0, prev_x + 1, y1])
+            # faixa alta (ex. GIF): divide em sub-faixas quando o recorte mais justo economiza mais
+            # bytes do que custa o comando a mais
+            for sy0, sy1 in self._split_rows(diff, y0, y1, pause_bytes):
+                xs = np.flatnonzero(np.any(diff[sy0:sy1], axis=0))
+                if not len(xs):
+                    continue
+                # quebra em grupos de colunas: so junta dois grupos se o vao custar menos que um comando a mais
+                max_gap = max(1, pause_bytes // max(1, (sy1 - sy0) * 2)) if not USE_INLINE else 8
+                start_x = prev_x = int(xs[0])
+                for xv in xs[1:]:
+                    xv = int(xv)
+                    if xv - prev_x - 1 > max_gap:
+                        regs.append([start_x, sy0, prev_x + 1, sy1])
+                        start_x = xv
+                    prev_x = xv
+                regs.append([start_x, sy0, prev_x + 1, sy1])
             y = y1
         # 2) junta faixas vizinhas quando os bytes extras custam menos que as pausas de um
-        #    comando a mais (2 x CMD_DELAY a ~250 KB/s = ~5 KB). Menos comandos = menos stall.
-        pause_bytes = int(2 * CMD_DELAY_S * 250_000) if not USE_INLINE else 600  # inline: so o custo do cabecalho
+        #    comando a mais (pause_bytes, calculado acima pela velocidade medida). Menos comandos = menos stall.
         merged = [regs[0]]
         for r in regs[1:]:
             m = merged[-1]
@@ -977,6 +1036,7 @@ class Renderer:
         self._images = {}  # key -> Image
         self._mq_t0 = {}   # texto do letreiro -> estado da rolagem (posicao, ritmo de quadros, pausa)
         self._mq_on = False
+        self._mq_turn = None  # texto que esta com a vez de rolar (um de cada vez)
         self._mq_boxes = []  # faixas com letreiro rolando neste quadro (vao junto com o GIF, sem esperar)
         self._spec = {}      # equalizador: id do widget -> (niveis, picos, segura_pico_ate, ultimo_t)
         self._children = self._box_children()
@@ -1079,6 +1139,10 @@ class Renderer:
     def marquee_boxes(self):
         return list(self._mq_boxes)
 
+    def alert_boxes(self):
+        """Area do aviso desenhado no ultimo quadro (vai junto com o GIF, senao o pisca-pisca nao aparece)."""
+        return list(getattr(self, "_alert_boxes", []))
+
     def has_gif(self) -> bool:
         return any(entry[1] is not None for entry in self._gifs.values())
 
@@ -1124,6 +1188,7 @@ class Renderer:
                 except Exception as e:  # um widget quebrado nao derruba a tela
                     dr.rectangle([wd["x"], wd["y"], wd["x"] + wd["w"], wd["y"] + wd["h"]], outline=(255, 0, 0))
                     dr.text((wd["x"] + 2, wd["y"] + 2), f"{wd['type']}: {e}"[:40], font=font(10), fill=(255, 80, 80))
+        self._alert_boxes = []  # preenchido por quem desenhar um aviso neste quadro
         hot = alerts["enabled"] and alerts["banner"] and self._banner(img, dr, alerts, data)
         if not hot and L.load_settings()["features"].get("rain_alert", True):
             self._rain_banner(img, dr, data)  # temperatura critica tem prioridade sobre o aviso de chuva
@@ -1137,22 +1202,50 @@ class Renderer:
             return False
         if eta > 10 and time.time() % 120 >= 20:
             return False
-        BAR_H = 36
-        y0 = self._banner_y(BAR_H)
-        dr.rectangle([0, y0, self.W - 1, y0 + BAR_H - 1], fill=(21, 101, 192))
+        bx0, by0, bx1, by1, rad = self._alert_box()
+        self._alert_bg(dr, (bx0, by0, bx1, by1, rad), (21, 101, 192))
+        self._alert_boxes = [(bx0, by0, bx1, by1)]
         n = max(5, int(round(eta / 5.0)) * 5)
         txt = screen_txt("rain_now") if eta <= 2 else screen_txt("rain_in").format(n=n)
-        size = 20
-        while size > 12 and dr.textlength(txt, font=font(size, True)) > self.W - 50:
+        size = self._alert_font(by1 - by0)
+        while size > 12 and dr.textlength(txt, font=font(size, True)) > (bx1 - bx0) - 50:
             size -= 1
         tw = dr.textlength(txt, font=font(size, True))
-        x0 = (self.W - tw - size) / 2
-        draw_drop(img, x0 + size * 0.35, y0 + BAR_H / 2, size * 0.8, (255, 255, 255))
-        dr.text((x0 + size, y0 + BAR_H / 2), txt, font=font(size, True), fill=(255, 255, 255), anchor="lm")
+        cy = (by0 + by1) / 2
+        x0 = bx0 + ((bx1 - bx0) - tw - size) / 2
+        draw_drop(img, x0 + size * 0.35, cy, size * 0.8, (255, 255, 255))
+        dr.text((x0 + size, cy), txt, font=font(size, True), fill=(255, 255, 255), anchor="lm")
         return True
 
+    def _alert_box(self, bar_h=36):
+        """Onde todo aviso (temperatura critica, chuva...) aparece: em cima do grafico de uso da CPU, que e
+        informacao que pode sumir uns segundos. Sem esse grafico no layout: faixa na base da tela (no topo
+        so se o relogio estiver na base). Devolve (x0, y0, x1, y1, raio) com x1/y1 exclusivos."""
+        graphs = [wd for wd in self.lay["widgets"]
+                  if wd.get("visible", True) and wd.get("type") == "graph" and wd.get("source") == "cpu.pct"
+                  and wd["y"] >= self.H / 2]  # so se estiver na metade de baixo (aviso sempre embaixo)
+        if graphs:
+            g = max(graphs, key=lambda wd: wd["y"])  # o mais baixo, se tiver mais de um
+            x0, y0 = max(0, g["x"]), max(0, g["y"])
+            return x0, y0, min(self.W, g["x"] + g["w"]), min(self.H, g["y"] + g["h"]), 6
+        y0 = self._banner_y(bar_h)
+        return 0, y0, self.W, y0 + bar_h, 0
+
+    def _alert_bg(self, dr, box, fill):
+        x0, y0, x1, y1, rad = box
+        if rad:
+            # limpa a area antes: senao o que estava embaixo (ex. a ponta da linha do grafico) aparece nos cantos
+            dr.rectangle([x0, y0, x1 - 1, y1 - 1], fill=self.bg)
+            dr.rounded_rectangle([x0, y0, x1 - 1, y1 - 1], radius=rad, fill=fill)
+        else:
+            dr.rectangle([x0, y0, x1 - 1, y1 - 1], fill=fill)
+
+    @staticmethod
+    def _alert_font(h):
+        return max(20, min(26, int(h * 0.45)))  # faixa de 36 px = 20 (como antes); grafico de 55 px = 24
+
     def _banner_y(self, bar_h):
-        """Topo ou base: o lado que cobre menos o relogio/data (tarja nao pode esconder a hora). Empate: topo."""
+        """Base ou topo: o lado que cobre menos o relogio/data (tarja nao pode esconder a hora). Empate: base."""
         def cover(y0):
             tot = 0
             for wd in self.lay["widgets"]:
@@ -1160,10 +1253,10 @@ class Renderer:
                     tot += max(0, min(wd["y"] + wd["h"], y0 + bar_h) - max(wd["y"], y0)) * wd["w"]
             return tot
         bottom = self.H - bar_h
-        return bottom if cover(bottom) < cover(0) else 0
+        return bottom if cover(bottom) <= cover(0) else 0
 
     def _banner(self, img, dr, alerts, data):
-        """Tarja no topo (ou na base, se o relogio estiver no topo), alternando vermelho/vinho a cada segundo, enquanto algo esta no critico."""
+        """Aviso em cima do grafico de CPU (ou faixa na base), alternando vermelho/vinho a cada segundo, enquanto algo esta no critico."""
         crit = []
         for key, (warn, cr) in alerts["thresholds"].items():
             v = data.get(key)
@@ -1172,13 +1265,14 @@ class Renderer:
                 crit.append(f"{short.get(key, key)} {v:.0f}°C")
         if not crit:
             return False
-        BAR_H = 36       # altura da tarja
-        MAX_F, MIN_F = 20, 12
+        box = self._alert_box()  # em cima do grafico de CPU (ou faixa na base)
+        bx0, by0, bx1, by1, _ = box
+        MAX_F, MIN_F = self._alert_font(by1 - by0), 12
         on = int(time.time()) % 2 == 0
         fill = hexcolor(alerts["crit_color"]) if on else (110, 20, 20)
-        y0 = self._banner_y(BAR_H)  # topo ou base: nunca em cima do relogio
-        dr.rectangle([0, y0, self.W - 1, y0 + BAR_H - 1], fill=fill)
-        fits = lambda t, sz: dr.textlength(t, font=font(sz, True)) <= self.W - 16
+        self._alert_bg(dr, box, fill)
+        self._alert_boxes = [(bx0, by0, bx1, by1)]
+        fits = lambda t, sz: dr.textlength(t, font=font(sz, True)) <= (bx1 - bx0) - 16
         txt = screen_txt("hot") + "  " + "   ".join(crit)
         size = MAX_F
         while size > MIN_F and not fits(txt, size):
@@ -1190,7 +1284,7 @@ class Renderer:
             size = MAX_F
             while size > MIN_F and not fits(txt, size):
                 size -= 1
-        draw_text(dr, self.W / 2, y0 + BAR_H / 2, txt, font(size, True), (255, 255, 255), "mm")
+        draw_text(dr, (bx0 + bx1) / 2, (by0 + by1) / 2, txt, font(size, True), (255, 255, 255), "mm")
         return True
 
     def _w_clock(self, img, dr, wd, data, dt, now):
@@ -1406,7 +1500,17 @@ class Renderer:
         if st is None:  # cada titulo novo comeca parado no inicio
             if len(self._mq_t0) > 40:
                 self._mq_t0 = {}
-            st = self._mq_t0[text] = {"off": 0, "last": t, "ema": 1.0 / self.MARQUEE_FPS, "pause": t + self.MARQUEE_PAUSE}
+            st = self._mq_t0[text] = {"off": 0, "last": t, "ema": 1.0 / self.MARQUEE_FPS, "pause": t + self.MARQUEE_PAUSE,
+                                      "seen": t, "done": 0.0}
+        st["seen"] = t
+        # um letreiro de cada vez: dois rolando juntos quase dobram os bytes por quadro e tudo anda mais devagar
+        # (medido 29/12/2026 no modo musica com titulo e artista compridos: 6 quadros/s juntos, 9 um por vez)
+        turn = self._mq_t0.get(self._mq_turn)
+        if turn is None or t - turn["seen"] > 1.0:  # ninguem com a vez, ou o que tinha saiu da tela
+            self._mq_turn = text
+        if self._mq_turn != text:  # espera parado no inicio
+            st["off"], st["last"] = 0, t
+            return 0
         dt = t - st["last"]
         if dt < 0.5 * st["ema"] and dt < 0.5 / self.MARQUEE_FPS:
             return st["off"]  # desenho repetido no mesmo quadro (envio pendente): nao anda
@@ -1421,6 +1525,11 @@ class Renderer:
         if st["off"] >= period:  # deu a volta: para no inicio de novo
             st["off"] = 0
             st["pause"] = t + self.MARQUEE_PAUSE
+            st["done"] = t
+            others = [k for k, s in self._mq_t0.items() if k != text and t - s["seen"] < 1.0]
+            if others:  # passa a vez pro que esta esperando ha mais tempo
+                self._mq_turn = min(others, key=lambda k: self._mq_t0[k]["done"])
+                self._mq_t0[self._mq_turn]["pause"] = t + self.MARQUEE_PAUSE / 2
         return st["off"]
 
     def _marquee(self, img, x, yc, w, text, f, col):
@@ -2011,7 +2120,7 @@ def run_layout(dev: Turing35, name: str = None, follow_active: bool = True, verb
             # frame (uma por vez), pra atualizacao dos dados nao travar a animacao
             if rend.has_gif():
                 pri = [(int(a * k) + dx, int(b * k) + dy, int(c * k) + dx + 1, int(e * k) + dy + 1)
-                       for a, b, c, e in rend.gif_boxes() + rend.marquee_boxes()]
+                       for a, b, c, e in rend.gif_boxes() + rend.marquee_boxes() + rend.alert_boxes()]
                 fb.push(img, budget=max(0.03, rend.next_delay(t)), priority=pri)
             else:
                 fb.push(img)

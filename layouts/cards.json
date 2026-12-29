@@ -370,15 +370,15 @@
       "type": "media"
     },
     {
-      "w": 136,
-      "h": 110,
+      "w": 110,
+      "h": 89,
       "file": "samples/gifs/equalizer.gif",
       "fit": true,
       "align": "center",
       "valign": "middle",
       "id": "gif1794794997143",
-      "x": 167,
-      "y": 304,
+      "x": 180,
+      "y": 314,
       "visible": true,
       "type": "gif"
     },
