@@ -69,7 +69,7 @@
   .wbox .rs { position:absolute; right:-5px; bottom:-5px; width:10px; height:10px; background:var(--acc); cursor:nwse-resize; border-radius:2px; display:none; }
   .wbox.sel .rs { display:block; }
   button, select, input { background:#2a2a36; color:var(--txt); border:1px solid var(--line); border-radius:4px; padding:4px 8px; font:inherit; }
-  button { cursor:pointer; } button:hover { border-color:var(--acc); } button.primary { background:var(--acc); border-color:var(--acc); }
+  button, select:enabled { cursor:pointer; } button:hover, select:enabled:hover { border-color:var(--acc); } button.primary { background:var(--acc); border-color:var(--acc); }
   button.danger:hover { border-color:#ff5050; color:#ff8080; }
   input[type=number] { width:70px; } input[type=color] { width:36px; height:28px; padding:0 2px; }
   .list div { padding:5px 8px; border-radius:4px; cursor:pointer; display:flex; justify-content:space-between; align-items:center; }
