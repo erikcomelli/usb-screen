@@ -28,6 +28,10 @@ TXT = {
     "about":      {"pt": "Sobre o USB Screen", "en": "About USB Screen", "es": "Acerca de USB Screen", "zh": "关于 USB Screen"},
     "editor":     {"pt": "Abrir o editor", "en": "Open the editor", "es": "Abrir el editor", "zh": "打开编辑器"},
     "panel":      {"pt": "Painel do USB Screen", "en": "USB Screen panel", "es": "Panel de USB Screen", "zh": "USB Screen 面板"},
+    "hang":       {"pt": "A tela não respondeu. Desplugue o cabo do PC por 10 segundos e plugue de novo.",
+                   "en": "The screen did not respond. Unplug the cable from the PC for 10 seconds and plug it back in.",
+                   "es": "La pantalla no respondió. Desconecta el cable del PC 10 segundos y vuelve a conectarlo.",
+                   "zh": "屏幕没有响应。请将数据线从电脑上拔下 10 秒后重新插入。"},
     "quit":       {"pt": "Sair (desliga a tela)", "en": "Quit (turns the screen off)", "es": "Salir (apaga la pantalla)", "zh": "退出（关闭屏幕）"},
 }
 
@@ -100,6 +104,14 @@ class Tray:
         except Exception:
             pass
         self._launch("app", *(("--page", page) if page else ()))
+
+    def notify(self, key):
+        """Notificacao do Windows com um dos textos daqui."""
+        try:
+            if self.icon:
+                self.icon.notify(t(key), "USB Screen")
+        except Exception as e:
+            print("notificacao indisponivel:", e)
 
     def _quit(self):
         self.on_quit()

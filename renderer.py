@@ -1041,7 +1041,6 @@ class Renderer:
         self._mq_roll = self._mq_moved = False  # algum texto andando no quadro anterior / neste
         self._spec = {}      # equalizador: id do widget -> (niveis, picos, segura_pico_ate, ultimo_t, barras na tela)
         self._bars_on = self._bars_now = False  # equalizador desenhado no quadro anterior / neste
-        self._bars_half = 0  # metade das barras que muda neste quadro (so com texto andando)
         self.show_alerts = True  # as previas do editor desligam: o aviso cobriria a parte de baixo do layout
         self._children = self._box_children()
 
@@ -1168,7 +1167,6 @@ class Renderer:
         self._mq_boxes = []
         self._mq_roll, self._mq_moved = self._mq_moved, False
         self._bars_on, self._bars_now = self._bars_now, False
-        self._bars_half ^= 1
         img = Image.new("RGB", (self.W, self.H), self.bg)
         dr = ImageDraw.Draw(img)
         dt = datetime.now()
@@ -1499,16 +1497,18 @@ class Renderer:
     MARQUEE_PAUSE = 2.0  # parado no comeco de cada volta (s)
     MARQUEE_FPS = 16     # so a faixa do texto muda (~13 KB por quadro): com 8 ms por comando cabe ~16 q/s
     MARQUEE_STEP = 1     # px por quadro: 1 px a 16 q/s (16 px/s) foi o mais liso no teste (variante C, 10/12)
-    # com o equalizador na tela (quadros/s, px por quadro): as barras dividem o cabo com o texto e 1 px a 16 q/s
-    # virava 2 px a 9 q/s. Com metade das barras por quadro (_w_spectrum) cabem ~11 (variante B, 29/12/2026)
-    MARQUEE_BARS = (12, 2)
+    # com o equalizador na tela (quadros/s, px por quadro, px/s que ele tenta manter): as barras dividem o cabo com
+    # o texto e cabem ~13 quadros/s. 1 px por quadro anda mais devagar que 2 px, mas nao parece tremido (variante A2,
+    # escolhida na tela real em 31/12/2026). So numa porta lenta (menos de ~8 quadros/s) o passo cresce
+    MARQUEE_BARS = (16, 1, 12)
 
     def _mq_advance(self, text, period):
         """Posicao do letreiro. Anda um passo FIXO por quadro desenhado, do tamanho que o ritmo real de quadros
         pede (media dos intervalos): se a banda da tela so deixa 5 quadros/s (ex.: GIF junto), cada quadro
         anda 3 px sempre iguais, em vez de alternar 2 e 4 px (o tranco que parecia "travado")."""
         t = time.time()
-        fps, step = self.MARQUEE_BARS if self._bars_on else (self.MARQUEE_FPS, self.MARQUEE_STEP)
+        fps, step, speed = self.MARQUEE_BARS if self._bars_on else (
+            self.MARQUEE_FPS, self.MARQUEE_STEP, self.MARQUEE_STEP * self.MARQUEE_FPS)
         st = self._mq_t0.get(text)
         if st is None:  # cada titulo novo comeca parado no inicio
             if len(self._mq_t0) > 40:
@@ -1533,7 +1533,6 @@ class Renderer:
         if t < st["pause"]:
             st["off"] = 0
             return 0
-        speed = self.MARQUEE_STEP * self.MARQUEE_FPS
         st["off"] += max(step, min(6, round(speed * st["ema"])))
         if st["off"] >= period:  # deu a volta: para no inicio de novo
             st["off"] = 0
@@ -1644,11 +1643,45 @@ class Renderer:
     SPEC_DECAY = 2.6      # quanto a barra cai por segundo (0..1): sobe na hora, desce suave
     SPEC_PEAK_HOLD = 0.35  # o risquinho do pico fica parado esse tempo antes de cair
     SPEC_PEAK_FALL = 0.9
+    SPEC_ATTACK = 0.07    # subida suavizada (s): sem isso a barra pulava de uma vez entre dois quadros
+    SPEC_PART = 0.4       # com texto rolando: parte da area do equalizador que cabe por quadro
+
+    @staticmethod
+    def _spec_pick(shown, lev, pk, age, w, h, peaks, mirror, part):
+        """Escolhe as barras [i, j) que mais mudaram (ou esperam ha mais tempo) e cabem no orcamento de pixels.
+        Antes era metade fixa, esquerda e direita, mesmo com aquele lado parado: na tela real a barra ficava em
+        media 1,6 px longe do som; assim fica 0,1 a 0,4 (31/12/2026)."""
+        n = len(lev)
+        full = (h / 2 - 1) if mirror else h - (4 if peaks else 0)
+        a, b = np.maximum(1, (shown[0] * full).astype(int)), np.maximum(1, (lev * full).astype(int))
+        moved = np.abs(a - b).astype(float)
+        top = np.where(a != b, np.maximum(a, b), 0)
+        low = np.where(a != b, np.minimum(a, b), h)
+        if peaks and not mirror:
+            p, q = (shown[1] * (h - 4)).astype(int) + 4, (pk * (h - 4)).astype(int) + 4
+            moved += 0.3 * np.abs(p - q)
+            top = np.where(p != q, np.maximum(top, np.maximum(p, q)), top)
+            low = np.where(p != q, np.minimum(low, np.minimum(p, q) - 2), low)
+        gain = np.where(moved > 0, moved + 1.5 * age, 0).tolist()
+        top, low = top.tolist(), low.tolist()
+        limit, bw = w * h * part, w / n
+        best = (0.0, 0, 0)
+        for i in range(n):
+            if not gain[i]:
+                continue
+            hi, lo, s = 0, h, 0.0
+            for j in range(i, n):
+                hi, lo, s = max(hi, top[j]), min(lo, low[j]), s + gain[j]
+                if (j - i + 1) * bw * (2 * hi if mirror else hi - lo) > limit:
+                    break
+                if s > best[0]:
+                    best = (s, i, j + 1)
+        return best[1], best[2]
 
     def _w_spectrum(self, img, dr, wd, data, dt, now):
         """Equalizador de verdade (audio.py): barras pelo som que sai no PC. Anda no ritmo do letreiro e vai
-        junto com o GIF como regiao prioritaria. Com um texto rolando, cada quadro muda so metade das barras
-        (esquerda, direita...): sao 4 KB a menos por quadro e o texto anda mais liso."""
+        junto com o GIF como regiao prioritaria. Com um texto rolando, cada quadro muda so o trecho que mais se
+        mexeu (_spec_pick): a linha inteira nao cabe no cabo junto com o texto."""
         import audio
         x, y, w, h = int(wd["x"]), int(wd["y"]), int(wd["w"]), int(wd["h"])
         n = max(4, min(64, int(wd.get("bars", 32))))
@@ -1669,19 +1702,22 @@ class Renderer:
         key = wd.get("id") or id(wd)
         st = self._spec.get(key)
         if st is None or len(st[0]) != n:
-            st = (np.zeros(n, np.float32), np.zeros(n, np.float32), np.zeros(n), t, None)
-        lev, pk, hold, t_last, shown = st
+            st = (np.zeros(n, np.float32), np.zeros(n, np.float32), np.zeros(n), t, None, np.zeros(n))
+        lev, pk, hold, t_last, shown, age = st
         el = min(0.5, max(0.0, t - t_last))
-        lev = np.maximum(lv, lev - self.SPEC_DECAY * el)
+        lev = np.where(lv > lev, lev + (lv - lev) * (1 - np.exp(-el / self.SPEC_ATTACK)),
+                       np.maximum(lv, lev - self.SPEC_DECAY * el))
         up = lev >= pk
         hold = np.where(up, t + self.SPEC_PEAK_HOLD, hold)
         pk = np.where(up, lev, np.where(t > hold, np.maximum(0.0, pk - self.SPEC_PEAK_FALL * el), pk))
         if self._mq_roll and shown is not None:
-            half = slice(0, n // 2) if self._bars_half else slice(n // 2, n)
-            shown[0][half], shown[1][half] = lev[half], pk[half]
+            i, j = self._spec_pick(shown, lev, pk, age, w, h, wd.get("peaks", True), mirror, self.SPEC_PART)
+            age += 1
+            age[i:j] = 0
+            shown[0][i:j], shown[1][i:j] = lev[i:j], pk[i:j]
         else:
             shown = (lev.copy(), pk.copy())
-        self._spec[key] = (lev, pk, hold, t, shown)
+        self._spec[key] = (lev, pk, hold, t, shown, age)
         lev, pk = shown
         peaks = wd.get("peaks", True)
         for i in range(n):

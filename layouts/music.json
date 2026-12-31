@@ -85,7 +85,7 @@
       "h": 28,
       "bars": 24,
       "color": "@accent",
-      "peaks": true,
+      "peaks": false,
       "peak_color": "@text",
       "track": "",
       "style": "bars",

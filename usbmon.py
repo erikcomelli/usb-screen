@@ -97,6 +97,65 @@ def play_gif(dev: Turing35, path: str, fit: bool, loops: int = 0, size=None, rea
     print()
 
 
+SETTLE_S = 3.0      # tela recem-plugada: tempo pra ela terminar de ligar antes do primeiro comando
+HANG_S = 10.0       # sem resposta ao abrir a porta por esse tempo = tela travada (avisa o usuario)
+HANG_WAKE_S = 40.0  # telas que precisam ser acordadas demoram mais (ver screens._wake_revc)
+
+
+def _find_screens(port=None):
+    if not port:
+        return screens.detect()
+    import serial.tools.list_ports
+    same = lambda p: p.upper() == port.upper()
+    return [d for d in screens.detect() if same(d["port"])] or \
+        [{"port": port, "family": "turing_a"} for p in serial.tools.list_ports.comports() if same(p.device)]
+
+
+def wait_settled(stop, port=None, absent=False, poll=0.5):
+    """Espera a tela estar ligada. Se ela acabou de aparecer, da SETTLE_S pra ela terminar de ligar.
+    absent=True: a conexao acabou de cair, entao conta como recem-aparecida mesmo se ja estiver de volta.
+    Devolve a tela achada, ou None se o painel foi encerrado."""
+    since = None
+    while not stop.is_set():
+        found = _find_screens(port)
+        if not found:
+            absent, since = True, None
+        else:
+            since = since or time.monotonic()
+            if not absent or time.monotonic() - since >= SETTLE_S:
+                return found[0]
+        stop.wait(poll if found else 2.0)
+    return None
+
+
+def open_guarded(port, orient, stop, limit, on_hang):
+    """Abre a tela numa thread a parte: com a tela travada o Windows segura a abertura da porta sem limite de
+    tempo, e so solta quando ela e desplugada. Passado `limit`, chama on_hang() uma vez e segue esperando.
+    Devolve a tela (None se o painel foi encerrado); repassa o erro da abertura."""
+    res = {}
+    done = threading.Event()
+
+    def work():
+        try:
+            res["dev"] = screens.open_screen(port, orient)  # detecta qual tela esta ligada
+        except Exception as e:
+            res["err"] = e
+        done.set()
+
+    threading.Thread(target=work, name="abrir-tela", daemon=True).start()
+    t0 = time.monotonic()
+    warned = False
+    while not done.wait(0.2):
+        if stop.is_set():
+            return None
+        if not warned and time.monotonic() - t0 >= limit:
+            warned = True
+            on_hang()
+    if "err" in res:
+        raise res["err"]
+    return res["dev"]
+
+
 def run_dashboard_forever(port, orient, layout_name):
     """Dashboard robusto: espera a COM aparecer (boot), reconecta se cair, apaga a tela ao desligar."""
     import serial
@@ -118,25 +177,40 @@ def run_dashboard_forever(port, orient, layout_name):
                 pass
 
     winshutdown.start(on_shutdown)
+    icon = None
     try:  # icone na bandeja (trocar layout, apagar a tela, abrir o editor...)
         import tray
         from renderer import CONTROL
-        tray.Tray(CONTROL, stop.set).start()
+        icon = tray.Tray(CONTROL, stop.set)
+        icon.start()
     except Exception as e:
         print("bandeja indisponivel:", e)
+
+    def on_hang():
+        print("a tela nao respondeu; esperando ser replugada")
+        if icon is not None:
+            icon.notify("hang")
+
     data = None
     wait = 3
+    dropped = False
     while not stop.is_set():
         try:
-            dev = screens.open_screen(port, orient)  # detecta qual tela esta ligada
+            found = wait_settled(stop, port, dropped)
+            if found is None:
+                break
+            dev = open_guarded(port, orient, stop, HANG_S if found["family"] == "turing_a" else HANG_WAKE_S, on_hang)
+            if dev is None:
+                break
             print(f"tela: {dev.label}" + (" (EXPERIMENTAL: ainda nao testada em aparelho de verdade)" if dev.experimental else ""))
         except (RuntimeError, serial.SerialException, OSError) as e:
             print(f"display nao disponivel ({e}); tentando de novo em {wait} s")
+            dropped = True
             if stop.wait(wait):
                 break
             wait = min(wait * 2, 30)
             continue
-        wait = 3
+        wait, dropped = 3, False
         state["dev"] = dev
         try:
             dev.screen_on()
@@ -146,6 +220,7 @@ def run_dashboard_forever(port, orient, layout_name):
         except (serial.SerialException, OSError) as e:
             print(f"erro na serial ({e}); reconectando")
             state["dev"] = None
+            dropped = True
             dev.close()
             if stop.wait(wait):
                 break
