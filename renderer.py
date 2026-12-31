@@ -1038,7 +1038,11 @@ class Renderer:
         self._mq_on = False
         self._mq_turn = None  # texto que esta com a vez de rolar (um de cada vez)
         self._mq_boxes = []  # faixas com letreiro rolando neste quadro (vao junto com o GIF, sem esperar)
-        self._spec = {}      # equalizador: id do widget -> (niveis, picos, segura_pico_ate, ultimo_t)
+        self._mq_roll = self._mq_moved = False  # algum texto andando no quadro anterior / neste
+        self._spec = {}      # equalizador: id do widget -> (niveis, picos, segura_pico_ate, ultimo_t, barras na tela)
+        self._bars_on = self._bars_now = False  # equalizador desenhado no quadro anterior / neste
+        self._bars_half = 0  # metade das barras que muda neste quadro (so com texto andando)
+        self.show_alerts = True  # as previas do editor desligam: o aviso cobriria a parte de baixo do layout
         self._children = self._box_children()
 
     def _box_children(self):
@@ -1150,7 +1154,7 @@ class Renderer:
         """Quanto tempo da pra dormir sem perder nada: proximo frame de GIF ou virada do segundo."""
         d = 1.0 - (time.time() % 1.0)  # relogio/data mudam na virada do segundo
         if self._mq_on:  # tem texto rolando: acorda na proxima batida do letreiro
-            p = 1.0 / self.MARQUEE_FPS
+            p = 1.0 / (self.MARQUEE_BARS[0] if self._mq_moved and self._bars_now else self.MARQUEE_FPS)
             d = min(d, p - (time.time() % p))
         for entry in self._gifs.values():
             pl = entry[1]
@@ -1162,6 +1166,9 @@ class Renderer:
     def render(self, data, now=None) -> Image.Image:
         self._mq_on = False
         self._mq_boxes = []
+        self._mq_roll, self._mq_moved = self._mq_moved, False
+        self._bars_on, self._bars_now = self._bars_now, False
+        self._bars_half ^= 1
         img = Image.new("RGB", (self.W, self.H), self.bg)
         dr = ImageDraw.Draw(img)
         dt = datetime.now()
@@ -1189,6 +1196,8 @@ class Renderer:
                     dr.rectangle([wd["x"], wd["y"], wd["x"] + wd["w"], wd["y"] + wd["h"]], outline=(255, 0, 0))
                     dr.text((wd["x"] + 2, wd["y"] + 2), f"{wd['type']}: {e}"[:40], font=font(10), fill=(255, 80, 80))
         self._alert_boxes = []  # preenchido por quem desenhar um aviso neste quadro
+        if not self.show_alerts:
+            return img
         hot = alerts["enabled"] and alerts["banner"] and self._banner(img, dr, alerts, data)
         if not hot and L.load_settings()["features"].get("rain_alert", True):
             self._rain_banner(img, dr, data)  # temperatura critica tem prioridade sobre o aviso de chuva
@@ -1490,17 +1499,21 @@ class Renderer:
     MARQUEE_PAUSE = 2.0  # parado no comeco de cada volta (s)
     MARQUEE_FPS = 16     # so a faixa do texto muda (~13 KB por quadro): com 8 ms por comando cabe ~16 q/s
     MARQUEE_STEP = 1     # px por quadro: 1 px a 16 q/s (16 px/s) foi o mais liso no teste (variante C, 10/12)
+    # com o equalizador na tela (quadros/s, px por quadro): as barras dividem o cabo com o texto e 1 px a 16 q/s
+    # virava 2 px a 9 q/s. Com metade das barras por quadro (_w_spectrum) cabem ~11 (variante B, 29/12/2026)
+    MARQUEE_BARS = (12, 2)
 
     def _mq_advance(self, text, period):
         """Posicao do letreiro. Anda um passo FIXO por quadro desenhado, do tamanho que o ritmo real de quadros
-        pede (media dos intervalos): se a banda da tela so deixa 7 quadros/s (ex.: equalizador junto), cada quadro
-        anda 3-4 px sempre iguais, em vez de alternar 2 e 4 px (o tranco que parecia "travado")."""
+        pede (media dos intervalos): se a banda da tela so deixa 5 quadros/s (ex.: GIF junto), cada quadro
+        anda 3 px sempre iguais, em vez de alternar 2 e 4 px (o tranco que parecia "travado")."""
         t = time.time()
+        fps, step = self.MARQUEE_BARS if self._bars_on else (self.MARQUEE_FPS, self.MARQUEE_STEP)
         st = self._mq_t0.get(text)
         if st is None:  # cada titulo novo comeca parado no inicio
             if len(self._mq_t0) > 40:
                 self._mq_t0 = {}
-            st = self._mq_t0[text] = {"off": 0, "last": t, "ema": 1.0 / self.MARQUEE_FPS, "pause": t + self.MARQUEE_PAUSE,
+            st = self._mq_t0[text] = {"off": 0, "last": t, "ema": 1.0 / fps, "pause": t + self.MARQUEE_PAUSE,
                                       "seen": t, "done": 0.0}
         st["seen"] = t
         # um letreiro de cada vez: dois rolando juntos quase dobram os bytes por quadro e tudo anda mais devagar
@@ -1512,16 +1525,16 @@ class Renderer:
             st["off"], st["last"] = 0, t
             return 0
         dt = t - st["last"]
-        if dt < 0.5 * st["ema"] and dt < 0.5 / self.MARQUEE_FPS:
+        if dt < 0.5 * st["ema"] and dt < 0.5 / fps:
             return st["off"]  # desenho repetido no mesmo quadro (envio pendente): nao anda
         st["last"] = t
         if dt < 0.5:  # pausa longa (tela desligada, layout trocado) nao entra na media
-            st["ema"] = 0.75 * st["ema"] + 0.25 * max(dt, 1.0 / self.MARQUEE_FPS)
+            st["ema"] = 0.75 * st["ema"] + 0.25 * max(dt, 1.0 / fps)
         if t < st["pause"]:
             st["off"] = 0
             return 0
         speed = self.MARQUEE_STEP * self.MARQUEE_FPS
-        st["off"] += max(1, min(6, round(speed * st["ema"])))
+        st["off"] += max(step, min(6, round(speed * st["ema"])))
         if st["off"] >= period:  # deu a volta: para no inicio de novo
             st["off"] = 0
             st["pause"] = t + self.MARQUEE_PAUSE
@@ -1544,6 +1557,7 @@ class Renderer:
         gap = max(28, int(sz * 2))
         period = tw + gap
         off = self._mq_advance(text, period)
+        self._mq_moved = self._mq_moved or off > 0
         lh = int(sz * 1.45)
         box = (int(x), int(yc - lh / 2), int(x + w), int(yc - lh / 2) + lh)
         box = (max(0, box[0]), max(0, box[1]), min(img.width, box[2]), min(img.height, box[3]))
@@ -1632,8 +1646,9 @@ class Renderer:
     SPEC_PEAK_FALL = 0.9
 
     def _w_spectrum(self, img, dr, wd, data, dt, now):
-        """Equalizador de verdade (audio.py): barras pelo som que sai no PC. Anda no ritmo do letreiro (12 fps)
-        e vai junto com o GIF como regiao prioritaria."""
+        """Equalizador de verdade (audio.py): barras pelo som que sai no PC. Anda no ritmo do letreiro e vai
+        junto com o GIF como regiao prioritaria. Com um texto rolando, cada quadro muda so metade das barras
+        (esquerda, direita...): sao 4 KB a menos por quadro e o texto anda mais liso."""
         import audio
         x, y, w, h = int(wd["x"]), int(wd["y"]), int(wd["w"]), int(wd["h"])
         n = max(4, min(64, int(wd.get("bars", 32))))
@@ -1654,14 +1669,20 @@ class Renderer:
         key = wd.get("id") or id(wd)
         st = self._spec.get(key)
         if st is None or len(st[0]) != n:
-            st = (np.zeros(n, np.float32), np.zeros(n, np.float32), np.zeros(n), t)
-        lev, pk, hold, t_last = st
+            st = (np.zeros(n, np.float32), np.zeros(n, np.float32), np.zeros(n), t, None)
+        lev, pk, hold, t_last, shown = st
         el = min(0.5, max(0.0, t - t_last))
         lev = np.maximum(lv, lev - self.SPEC_DECAY * el)
         up = lev >= pk
         hold = np.where(up, t + self.SPEC_PEAK_HOLD, hold)
         pk = np.where(up, lev, np.where(t > hold, np.maximum(0.0, pk - self.SPEC_PEAK_FALL * el), pk))
-        self._spec[key] = (lev, pk, hold, t)
+        if self._mq_roll and shown is not None:
+            half = slice(0, n // 2) if self._bars_half else slice(n // 2, n)
+            shown[0][half], shown[1][half] = lev[half], pk[half]
+        else:
+            shown = (lev.copy(), pk.copy())
+        self._spec[key] = (lev, pk, hold, t, shown)
+        lev, pk = shown
         peaks = wd.get("peaks", True)
         for i in range(n):
             x0 = int(x + i * bw)
@@ -1677,7 +1698,8 @@ class Renderer:
                 if peaks and pk[i] > 0.02:
                     py = y + h - 1 - int(pk[i] * (h - 4)) - 3
                     dr.rectangle([x0, max(y, py), x1, max(y, py) + 1], fill=pk_col)
-        self._mq_on = True  # acorda no ritmo do letreiro (12 fps) enquanto o equalizador estiver na tela
+        self._bars_now = True
+        self._mq_on = True  # acorda no ritmo do letreiro enquanto o equalizador estiver na tela
         self._mq_boxes.append((x, y, x + w, y + h))
 
     def _w_media_cover(self, img, dr, wd, data, dt, now):
@@ -2127,10 +2149,10 @@ def run_layout(dev: Turing35, name: str = None, follow_active: bool = True, verb
             # dorme ate o proximo evento (frame de GIF, virada do segundo ou leitura de sensores)
             now = time.perf_counter()
             delay = min(rend.next_delay(now), 1.0)
-            if now >= deadline:
-                delay = 0.0  # o quadro mudou enquanto enviava: manda o atual ja, sem esperar a proxima virada
             if fb.pending:
                 delay = 0.0  # ainda tem regiao adiada: volta logo e manda a proxima
+            elif now >= deadline:
+                continue  # o quadro mudou enquanto enviava: manda o atual ja (os 5 ms de espera pesavam no letreiro)
             if stop_event:
                 stop_event.wait(max(0.005, delay))
             else:

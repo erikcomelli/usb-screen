@@ -74,6 +74,7 @@ def render_png(lay: dict, nogif: bool = False, colors: dict = None) -> bytes:
     if rend is None:
         _renderers.clear()
         rend = Renderer(lay)
+        rend.show_alerts = False  # temperatura critica, chuva... so na tela de verdade
         _renderers[key] = rend
     img = rend.render(get_data(), time.perf_counter())
     buf = io.BytesIO()
